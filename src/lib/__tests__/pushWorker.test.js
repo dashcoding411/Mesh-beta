@@ -113,6 +113,7 @@ function memoryStore() {
     deleteUser: async (uid) => { for (const [k, d] of devices) if (d.uid === uid) devices.delete(k); for (const [k, a] of alerts) if (a.uid === uid) alerts.delete(k); },
     putAlert: async (a) => { alerts.set(a.id, { ...a }); },
     deleteAlert: async (id) => { alerts.delete(id); },
+    deleteAlertsFor: async (kind, ref) => { for (const [k, a] of alerts) if (a.kind === kind && a.ref === ref) alerts.delete(k); },
     alertsFor: async (kind, ref) => [...alerts.values()].filter((a) => a.kind === kind && a.ref === ref),
     dueAlerts: async (now) => [...alerts.values()].filter((a) => a.at <= now),
     markSent: async (key) => (sent.has(key) ? false : (sent.add(key), true)),
@@ -135,6 +136,7 @@ describe("push Worker", () => {
       store, now: () => NOW,
       verify: async () => "ana",
       firestore: async (_, path) => docs[path] || null,
+      gone: async (_, path) => !(path in docs),
       push: async (dev, payload) => { pushed.push({ uid: dev.uid, payload }); return dev.endpoint.includes("gone") ? "gone" : "sent"; },
     };
     return { store, pushed, d };
@@ -197,6 +199,22 @@ describe("push Worker", () => {
     await runDue(env, { ...d, now: () => NOW + 3600001 });
     expect(pushed[0].payload).toMatchObject({ title: "Your roll has developed", url: "/rolls/r1" });
     expect(store.alerts.size).toBe(0);
+  });
+
+  it("drops everyone's reminders for a deleted roll, and only when it's known to be gone", async () => {
+    const docs = { "rolls/r1": { title: "Sam's 21st", members: ["ana", "ben"], developAt: new Date(NOW + 3600000).toISOString() } };
+    const { store, pushed, d } = setup(docs);
+    await call("POST", "/alerts", { kind: "roll", id: "r1" }, d);
+    await store.putAlert({ id: "roll:r1:ben", uid: "ben", kind: "rolls", ref: "r1", at: NOW + 3600000, title: "t", body: "b", url: "/rolls/r1" });
+    await store.putAlert({ id: "roll:r9:ana", uid: "ana", kind: "rolls", ref: "r9", at: NOW + 3600000, title: "t", body: "b", url: "/rolls/r9" });
+    expect(store.alerts.size).toBe(3);
+    // It can't be read just now, but isn't known to be gone: nothing is dropped.
+    await call("POST", "/notify", { kind: "roll", rollId: "r1" }, { ...d, firestore: async () => null, gone: async () => false });
+    expect(store.alerts.size).toBe(3);
+    delete docs["rolls/r1"];
+    await call("POST", "/notify", { kind: "roll", rollId: "r1" }, d);
+    expect([...store.alerts.keys()]).toEqual(["roll:r9:ana"]);
+    expect(pushed).toHaveLength(0);
   });
 
   it("forgets everything about an account on request", async () => {

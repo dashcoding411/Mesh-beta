@@ -11,10 +11,11 @@ import { me, snapToList, tsMillis } from "./core.js";
 import { myProfile } from "./users.js";
 import { deleteCloudMedia, uploadRollShot } from "./uploads.js";
 import { deleteInline } from "./posts.js";
-import { assertSafe } from "../imageCheck";
-import { fetchInline, isInline } from "../media";
+import { assertSafe, CHECK_FAILED } from "../imageCheck";
+import { dataUrlBlob, fetchInline, isInline } from "../media";
 import { forget, pushRollDeveloped, remind } from "../push.js";
 import { siteOrigin } from "../native.js";
+import { createQueue } from "../shotQueue.js";
 
 export const SHOTS_PER_PERSON = 27;
 export const MAX_MEMBERS = 50;
@@ -147,6 +148,10 @@ export async function developRollNow(roll) {
 
 /** Owner only: the photos (theirs and everyone's), then the roll. */
 export async function deleteRoll(roll) {
+  // Nobody can read a roll's photos until it develops, its owner included.
+  // So one deleted while it's still shooting develops first: otherwise
+  // everyone's photos would be left behind with no roll to find them by.
+  if (!isDeveloped(roll)) await updateDoc(rollRef(roll.id), { developAt: serverTimestamp() }).catch(() => {});
   const photos = await getDocs(query(collection(db, "rolls", roll.id, "photos"), limit(2000))).catch(() => null);
   for (const d of photos?.docs || []) {
     const p = d.data();
@@ -157,6 +162,9 @@ export async function deleteRoll(roll) {
   for (const d of shots?.docs || []) await deleteDoc(d.ref).catch(() => {});
   await deleteDoc(rollRef(roll.id));
   forget("roll", roll.id);
+  // Everyone else's "it has developed" reminder goes too (the push Worker
+  // drops them once it sees the roll is gone).
+  pushRollDeveloped(roll.id);
 }
 
 /** How many of your 27 you've used. */
@@ -170,18 +178,26 @@ export async function fetchMyRollPhotos(rollId) {
   return snapToList(await getDocs(query(collection(db, "rolls", rollId, "photos"), where("authorId", "==", me()), limit(SHOTS_PER_PERSON))));
 }
 
-/** Every photo, in the order they were taken. Only after it develops (the rules). */
-/** A roll photo as a File, to post or save. */
+/** A roll photo as a File, to post, save or share. */
 export async function rollPhotoFile(photo, name = `roll-${photo.id}.jpg`) {
-  const src = isInline(photo.url) ? await fetchInline(photo.url) : photo.url;
-  const blob = await fetch(src).then((r) => r.blob());
-  return new File([blob], name, { type: "image/jpeg" });
+  if (isInline(photo.url)) {
+    // Stored in the database: decoded, not fetched (see dataUrlBlob).
+    const blob = dataUrlBlob(await fetchInline(photo.url));
+    if (!blob) throw new Error("That photo isn't there any more.");
+    const ext = { "image/webp": "webp", "image/png": "png" }[blob.type];
+    return new File([blob], ext ? name.replace(/\.jpg$/, `.${ext}`) : name, { type: blob.type || "image/jpeg" });
+  }
+  const res = await fetch(photo.url);
+  // Without this, an error page would be saved as if it were the photo.
+  if (!res.ok) throw new Error(`That photo couldn't be fetched (${res.status}).`);
+  return new File([await res.blob()], name, { type: "image/jpeg" });
 }
 
 /** Files for the picked photos (ids, in the order picked). */
 export const pickedRollFiles = (photos, picked) =>
   Promise.all(picked.map((id) => rollPhotoFile(photos.find((p) => p.id === id))));
 
+/** Every photo, in the order they were taken. Only after it develops (the rules). */
 export async function fetchRollPhotos(rollId) {
   const q = query(collection(db, "rolls", rollId, "photos"), orderBy("createdAt", "asc"), limit(MAX_MEMBERS * SHOTS_PER_PERSON));
   return snapToList(await getDocs(q));
@@ -200,14 +216,15 @@ export async function deleteRollPhoto(roll, photo) {
 
 // Shooting: shots are developed on the device, checked, uploaded and filed
 // one at a time in the background, so the camera is ready again at once and
-// leaving the camera doesn't lose anything still saving.
+// leaving the camera doesn't lose anything still saving. A shot that can't
+// be saved for want of a connection waits and is tried again
+// (lib/shotQueue.js): reception is often poor exactly where rolls get shot.
 
-const queue = [];
-let busy = false;
 const listeners = new Set();
-let state = { saving: 0, failed: 0, lastError: "" };
+let state = { saving: 0, waiting: false, failed: 0, lastError: "" };
 const emit = () => listeners.forEach((l) => l(state));
 
+/** `listener({ saving, waiting, failed, lastError })` now and on each change: shots not yet saved, and whether they're waiting for a connection. */
 export function onShotQueue(listener) {
   listeners.add(listener);
   listener(state);
@@ -228,30 +245,39 @@ async function fileShot({ roll, blob, width, height }) {
   catch (err) { await removeImage(url); throw err; }
 }
 
-async function drain() {
-  if (busy) return;
-  busy = true;
-  while (queue.length) {
-    const job = queue.shift();
-    try { await fileShot(job); }
-    catch (err) {
-      state = { ...state, failed: state.failed + 1, lastError: err?.name === "UnsafeImageError" ? err.message : err?.code === "permission-denied"
-        ? "That shot wasn't saved: the roll may have developed, or you're out of shots."
-        : "A shot didn't save. Check your connection." };
-      job.onFail?.(err);
-    }
-    state = { ...state, saving: queue.length };
-    emit();
-  }
-  busy = false;
+// Failures that may pass: no connection for the upload or for the image
+// check's own download, or a server that's busy. A refusal (the roll has
+// developed, the 27 are used, the photo isn't allowed) never will.
+const mayPass = (err) => err?.retryable === true || err?.message === CHECK_FAILED || err?.code === "unavailable";
+// About two minutes of trying with a connection that keeps failing; with
+// none at all, each wait lasts until there's one again (up to ten minutes).
+const RETRY_WAITS = [2000, 5000, 10000, 20000, 30000, 60000];
+const OFFLINE_WAIT = 10 * 60000;
+function pause(ms) {
+  return new Promise((resolve) => {
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+    const done = () => { clearTimeout(timer); window.removeEventListener("online", done); resolve(); };
+    const timer = setTimeout(done, offline ? OFFLINE_WAIT : ms);
+    if (offline) window.addEventListener("online", done);
+  });
 }
+
+const shots = createQueue({
+  run: fileShot,
+  retryable: mayPass,
+  waits: RETRY_WAITS,
+  pause,
+  onChange: (s) => { state = { ...state, ...s }; emit(); },
+});
 
 /** Adds a developed shot to the queue. `onFail` hands the shot back if it can't be saved. */
 export function queueShot(roll, { blob, width, height }, onFail) {
-  queue.push({ roll, blob, width, height, onFail });
-  state = { ...state, saving: queue.length + (busy ? 1 : 0) };
-  emit();
-  drain();
+  shots.add({ roll, blob, width, height }, (err) => {
+    state = { ...state, failed: state.failed + 1, lastError: err?.name === "UnsafeImageError" ? err.message : err?.code === "permission-denied"
+      ? "That shot wasn't saved: the roll may have developed, or you're out of shots."
+      : "A shot didn't save. Check your connection." };
+    onFail?.(err);
+  });
 }
 
 // Seen developed rolls, so "your roll developed" shows once per device.

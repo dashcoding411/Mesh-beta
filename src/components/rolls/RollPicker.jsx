@@ -10,25 +10,33 @@ import { EmptyState, Skeleton } from "../ui/States";
  * Roll photos to pick for a post: tap to add, tap again to take out. Each
  * shows its number in the order picked, which is the post's order (it can
  * still be changed in the composer). Up to `max`.
+ *
+ * With `select`, any number can be picked, to save or share as well as
+ * post: the numbers show while there are few enough to post, then ticks.
  */
-export function PickablePhotos({ photos, picked, onChange, max = MAX_SLIDES }) {
-  const toggle = (id) => onChange(picked.includes(id) ? picked.filter((x) => x !== id) : picked.length < max ? [...picked, id] : picked);
+export function PickablePhotos({ photos, picked, onChange, max = MAX_SLIDES, select = false }) {
+  const limit = select ? Infinity : max;
+  const at = new Map(picked.map((id, i) => [id, i]));
+  const numbered = !select || picked.length <= MAX_SLIDES;
+  const toggle = (id) => onChange(at.has(id) ? picked.filter((x) => x !== id) : picked.length < limit ? [...picked, id] : picked);
   return (
-    <ul className="grid grid-cols-3 gap-1" aria-label="Photos to pick">
+    <ul className="grid grid-cols-3 gap-1" aria-label={select ? "Photos to select" : "Photos to pick"}>
       {photos.map((p) => {
-        const n = picked.indexOf(p.id);
+        const n = at.has(p.id) ? at.get(p.id) : -1;
         const on = n >= 0;
-        const full = !on && picked.length >= max;
+        const full = !on && picked.length >= limit;
+        const label = select
+          ? on ? `Selected${numbered ? `, number ${n + 1}` : ""}. Tap to take it out` : "Select this photo"
+          : on ? `Photo ${n + 1} in your post. Tap to take it out` : full ? `You've picked ${max}, the most a post can have` : "Add to your post";
         return (
           <li key={p.id}>
-            <button type="button" onClick={() => toggle(p.id)} disabled={full} aria-pressed={on}
-              aria-label={on ? `Photo ${n + 1} in your post. Tap to take it out` : full ? `You've picked ${max}, the most a post can have` : "Add to your post"}
+            <button type="button" onClick={() => toggle(p.id)} disabled={full} aria-pressed={on} aria-label={label}
               className="press relative block aspect-[3/4] w-full overflow-hidden rounded-[4px] bg-surface-2 disabled:opacity-40">
               <MediaImg src={p.url} alt="" loading="lazy" placeholderClass="h-full w-full"
                 className={`h-full w-full object-cover transition-transform duration-standard ${on ? "scale-[0.9] rounded-[4px]" : ""}`} />
               <span aria-hidden="true"
                 className={`absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full border-2 border-white text-[12px] font-bold tabular shadow ${on ? "bg-accent text-white" : "bg-black/25"}`}>
-                {on ? n + 1 : ""}
+                {on ? (numbered ? n + 1 : <Check size={14} strokeWidth={3} />) : ""}
               </span>
             </button>
           </li>
@@ -42,7 +50,7 @@ export function PickablePhotos({ photos, picked, onChange, max = MAX_SLIDES }) {
 export function OthersNote({ photos, picked }) {
   const others = picked.some((id) => photos.find((p) => p.id === id)?.authorId !== me());
   if (!others) return null;
-  return <p className="text-caption text-fg-subtle">Posting a photo someone else took? Check they're happy for it to be shared.</p>;
+  return <p className="text-caption text-fg-subtle">Sharing a photo someone else took? Check they're happy for it to be shared.</p>;
 }
 
 /**

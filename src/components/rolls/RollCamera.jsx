@@ -245,6 +245,7 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
     setBusy(true);
     shutterBuzz();
     if (sound) wakeShutter();
+    let counted = false;
     try {
       const el = videoRef.current;
       if (!(await ready) || !el?.videoWidth) {
@@ -274,6 +275,7 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
       setShot((n) => n + 1);
       setTaken((n) => n + 1);
       onShot?.(1);
+      counted = true;
       const developed = await developFrame(frame, { x: 0, y: 0, w: crop.w, h: crop.h }, { flash, mirrored });
       queueShot(roll, developed, (err) => {
         setTaken((n) => Math.max(used, n - 1));
@@ -281,7 +283,9 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
         toast({ tone: "error", title: "A shot didn't save", body: err?.name === "UnsafeImageError" ? err.message : "You still have it to use." });
       });
     } catch {
-      toast({ tone: "error", title: "Couldn't take that shot" });
+      // Counted but never developed: the shot goes back.
+      if (counted) { setTaken((n) => Math.max(used, n - 1)); onShot?.(-1); }
+      toast({ tone: "error", title: "Couldn't take that shot", body: "No shot was used." });
     } finally {
       setBusy(false);
       setBlink(false);

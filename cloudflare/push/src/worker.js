@@ -26,6 +26,7 @@ function deps(env, overrides = {}) {
     store: d1Store(env.DB),
     verify: (req) => verifyToken(req, env),
     firestore: (token, path) => firestoreGet(env, token, path),
+    gone: (token, path) => firestoreGone(env, token, path),
     // Async, so a bad key becomes a failed send rather than a crash.
     push: async (device, payload, opts) => sendPush(device, payload, vapid(env), opts),
     now: () => Date.now(),
@@ -167,9 +168,14 @@ async function notify(d, uid, token, body, ctx) {
     opts = { urgency: "high", ttl: 45 };
     key = `c:${body.callId}`;
   } else if (kind === "roll") {
-    // A roll developed early: its reminders go out now.
+    // A roll developed early: its reminders go out now. A roll that's been
+    // deleted: its reminders go, so nobody is told about one that isn't there.
     if (!safeId(body.rollId)) throw httpError(400, "Bad roll.");
     const roll = await d.firestore(token, `rolls/${body.rollId}`);
+    if (!roll) {
+      if (await d.gone(token, `rolls/${body.rollId}`)) await d.store.deleteAlertsFor("rolls", body.rollId);
+      return { sent: 0 };
+    }
     const at = Date.parse(roll?.developAt || "");
     if (!roll || !Number.isFinite(at) || at > d.now() || d.now() - at > 15 * 60000) return { sent: 0 };
     return { sent: await sendAlerts(d, await d.store.alertsFor("rolls", body.rollId)) };
@@ -233,6 +239,14 @@ async function firestoreGet(env, token, path) {
   });
   if (!res.ok) return null;
   return plain({ mapValue: { fields: (await res.json()).fields || {} } });
+}
+
+/** True only when Firestore says the document doesn't exist (not when it can't be reached or read). */
+async function firestoreGone(env, token, path) {
+  const res = await fetch(`https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT}/databases/(default)/documents/${path}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.status === 404;
 }
 
 /** Firestore's typed JSON to plain values. */

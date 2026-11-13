@@ -548,6 +548,39 @@ readers, and the rules run the hate filter over them; the editor runs
 `checkContent` first. Stories with `fit` render in a 9:16 frame
 (`StoryFrame` in StoryViewer); older ones as before.
 
+## Rolls: saving, sharing and staying reliable
+
+- **Select photos** (`components/rolls/RollSelect.jsx`, `lib/rollExport.js`).
+  A developed roll has a select mode: tap photos (or Select all, which takes
+  what the grid is showing: everyone's or one person's), then save, share or
+  post. How photos leave depends on the device (`exportWays`): an iPhone only
+  puts photos in Photos through the share sheet, so there saving and sharing
+  are one button; elsewhere Save downloads them one after another, and Share
+  shows where the browser has a share sheet that takes files. Browsers only
+  open the share sheet soon after a tap, so a small selection is fetched as
+  it's made; if fetching still took too long, the bar offers the share again
+  from a fresh tap. More than 40 go in parts. Files are named from the roll
+  and each photo's place in it (`sams-21st-03.jpg`). Rolls only open on
+  phones (`Rolls.jsx`), so there is no computer path.
+- **Photo files** (`rollPhotoFile`). Photos kept in the database are decoded
+  from their data URL, never fetched: the Content-Security-Policy stops
+  scripts fetching `data:` and `blob:` addresses. A fetch that doesn't answer
+  OK fails, rather than saving an error page as a photo.
+- **Shots wait for signal** (`lib/shotQueue.js`). Shots save one at a time in
+  the background. One that fails for want of a connection (the upload, or the
+  image check's own download) is tried again, six times over about two
+  minutes, and while the device is offline each wait lasts until it's back
+  (up to ten minutes); only then is the shot handed back. A refusal (the roll
+  developed, the 27 are used, the photo isn't allowed) fails at once. The
+  queue lives in memory, so Mesh has to stay open; the roll's page says when
+  shots are waiting.
+- **Deleting a roll** develops it first if it's still shooting: nobody can
+  read a roll's photos before then, the owner included, so otherwise they
+  couldn't be found to delete. The push Worker then drops everyone's reminder
+  for it. Photo *files* that other people took stay on the media Worker until
+  they delete their account (only the uploader can delete a file there): a
+  known gap, see Limitations.
+
 ## Rolls camera (`components/rolls`, `lib/digicam.js`, `lib/shutter.js`)
 
 The roll camera is a mid-2000s compact. Shots get a buzz, a synthesised
@@ -1034,3 +1067,9 @@ uploaded. The Storage SDK is loaded lazily.
 - Per-format brick caps are enforced client-side for list queries.
 - Moderation is pattern-based; image, video and audio aren't analysed.
 - App Check enforcement is not yet enabled.
+- When a roll is deleted, or its owner deletes someone else's photo, that
+  photo's file stays on the media Worker until the person who took it deletes
+  their account, and still counts towards their roll allowance. Removing it
+  needs the Worker to check the roll with Firestore.
+- Roll shots that haven't saved yet are held in memory, so closing Mesh while
+  they wait for a connection loses them.

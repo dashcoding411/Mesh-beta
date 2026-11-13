@@ -41,6 +41,9 @@ export function d1Store(db) {
     async deleteAlert(id) {
       await db.prepare("DELETE FROM alerts WHERE id = ?1").bind(id).run();
     },
+    async deleteAlertsFor(kind, ref) {
+      await db.prepare("DELETE FROM alerts WHERE kind = ?1 AND ref = ?2").bind(kind, ref).run();
+    },
     async alertsFor(kind, ref) {
       return (await db.prepare("SELECT * FROM alerts WHERE kind = ?1 AND ref = ?2").bind(kind, ref).all()).results || [];
     },

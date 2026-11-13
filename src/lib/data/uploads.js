@@ -151,9 +151,11 @@ function uploadToCloud(file, onProgress, kind = "") {
       let body = {};
       try { body = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
       if (xhr.status === 200 && isCloudMedia(body.url)) resolve({ url: body.url, path: body.path });
-      else reject(new UploadError(body.error || "The upload didn't go through. Try again."));
+      // A busy or failing server may answer next time; a refusal won't.
+      else reject(Object.assign(new UploadError(body.error || "The upload didn't go through. Try again."), { retryable: xhr.status >= 500 || xhr.status === 429 || xhr.status === 408 }));
     };
-    xhr.onerror = () => reject(new UploadError("The upload didn't go through. Check your connection."));
+    // No connection: worth trying again (the roll camera does, lib/shotQueue.js).
+    xhr.onerror = () => reject(Object.assign(new UploadError("The upload didn't go through. Check your connection."), { retryable: true }));
     xhr.send(file);
   })) ?? Promise.reject(new UploadError("Sign in to upload."));
 }

@@ -245,16 +245,27 @@ export function fetchInline(url, chatId) {
 // src is a long data URL (each is a string of up to a megabyte, parsed and
 // held in memory), and fast with blob: URLs, which load like a file.
 function toObjectUrl(data) {
-  const comma = data.indexOf(",");
-  const head = data.slice(0, comma);
-  if (!head.startsWith("data:") || !head.endsWith(";base64")) return data;
+  const blob = dataUrlBlob(data);
+  return blob ? URL.createObjectURL(blob) : data;
+}
+
+/**
+ * A base64 data URL's bytes as a Blob, or null if it isn't one. Decoded
+ * here, never fetched: the site's Content-Security-Policy doesn't let
+ * scripts fetch data: or blob: addresses.
+ */
+export function dataUrlBlob(data) {
+  const s = String(data || "");
+  const comma = s.indexOf(",");
+  const head = s.slice(0, comma);
+  if (comma < 0 || !head.startsWith("data:") || !head.endsWith(";base64")) return null;
   try {
-    const bin = atob(data.slice(comma + 1));
+    const bin = atob(s.slice(comma + 1));
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return URL.createObjectURL(new Blob([bytes], { type: head.slice(5, -7) }));
+    return new Blob([bytes], { type: head.slice(5, -7) });
   } catch {
-    return data;
+    return null;
   }
 }
 

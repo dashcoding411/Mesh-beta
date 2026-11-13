@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Aperture, ArrowLeft, CalendarPlus, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Lock, LogOut, MoreHorizontal,
+  Aperture, ArrowLeft, CalendarPlus, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, ListChecks, Lock, LogOut, MoreHorizontal,
   Pencil, QrCode, Share2, Sunrise, Trash2, UserMinus, Users, X, Bell,
 } from "lucide-react";
 import {
@@ -9,7 +9,10 @@ import {
   rollSeen, onShotQueue, SHOTS_PER_PERSON, MAX_MEMBERS, tsMillis, me, openUserProfile, developRollNow, onTeam,
   rollPhotoFile, pickedRollFiles, MAX_SLIDES,
 } from "../../lib/db";
-import { OthersNote, PickablePhotos } from "./RollPicker";
+import { PickablePhotos } from "./RollPicker";
+import { SelectBar } from "./RollSelect";
+import { downloadFile, exportName, shareFiles } from "../../lib/rollExport";
+import { rollExportWays } from "../../lib/rollWays";
 import { authPath, goBack, navigate } from "../../lib/router";
 import { motionReduced } from "../../lib/appearance";
 import { checkName } from "../../lib/moderation";
@@ -21,7 +24,7 @@ import MediaImg from "../ui/MediaImg";
 import Dialog, { ConfirmDialog } from "../ui/Dialog";
 import { MenuItem } from "../ui/Menu";
 import { Field, Input } from "../ui/Field";
-import { EmptyState, Skeleton } from "../ui/States";
+import { EmptyState, ErrorState, Skeleton } from "../ui/States";
 import { useToast } from "../ui/toast-context";
 import { usePageTitle } from "../../lib/usePageTitle";
 import { enablePush, pushState, remind } from "../../lib/push";
@@ -169,7 +172,7 @@ function Shooting({ roll, now, onChange, reload }) {
   const [used, setUsed] = useState(null);
   const [camera, setCamera] = useState(false);
   const [dialog, setDialog] = useState(() => (new URLSearchParams(window.location.search).get("invite") === "1" ? "invite" : null));
-  const [queue, setQueue] = useState({ saving: 0 });
+  const [queue, setQueue] = useState({ saving: 0, waiting: false });
   const [people, setPeople] = useState(new Map());
   const owner = roll.ownerId === me();
   const at = tsMillis(roll.developAt);
@@ -189,7 +192,11 @@ function Shooting({ roll, now, onChange, reload }) {
   const closeCamera = () => {
     setCamera(false);
     reload();
-    if (queue.saving > 0) toast({ title: "Still saving your shots", body: "Keep Mesh open for a moment." });
+    if (queue.saving > 0) {
+      toast(queue.waiting
+        ? { title: "Your shots are waiting for a connection", body: "Keep Mesh open and they'll save as soon as there's signal." }
+        : { title: "Still saving your shots", body: "Keep Mesh open for a moment." });
+    }
   };
 
   return (
@@ -221,7 +228,13 @@ function Shooting({ roll, now, onChange, reload }) {
           disabled={left === 0} onClick={() => setCamera(true)}>
           {left === 0 ? "You've used all 27" : "Shoot"}
         </Button>
-        {queue.saving > 0 && <p className="mt-2 text-center text-caption text-white/70" role="status">Saving {queue.saving} {queue.saving === 1 ? "shot" : "shots"}…</p>}
+        {queue.saving > 0 && (
+          <p className="mt-2 text-center text-caption text-white/70" role="status">
+            {queue.waiting
+              ? `Waiting for a connection to save ${queue.saving} ${queue.saving === 1 ? "shot" : "shots"}. Keep Mesh open.`
+              : `Saving ${queue.saving} ${queue.saving === 1 ? "shot" : "shots"}…`}
+          </p>
+        )}
       </div>
 
       <div className="mt-4 grid grid-cols-2 gap-2">
@@ -366,7 +379,9 @@ function ManageDialogs({ roll, dialog, onDialog, onChange, people, onDeveloped }
   if (dialog === "leave") {
     return (
       <ConfirmDialog title="Leave this roll?" confirmLabel="Leave" onClose={() => onDialog(null)}
-        body="You won't see its photos when it develops. Shots you've taken stay in it for everyone else."
+        body={isDeveloped(roll)
+          ? "You won't be able to see its photos again: a developed roll can't be rejoined. Save the ones you want first. Photos you took stay in it for everyone else."
+          : "You won't see its photos when it develops. Shots you've taken stay in it for everyone else."}
         onConfirm={async () => {
           try { await leaveRoll(roll); navigate("/rolls", { replace: true }); }
           catch { toast({ tone: "error", title: "Couldn't leave" }); }
@@ -465,20 +480,25 @@ function Developed({ roll, onChange }) {
   const toast = useToast();
   const { openComposer } = useShell();
   const [photos, setPhotos] = useState(null);
+  // The photos couldn't be fetched: said so, with a way to try again, rather
+  // than shown as a roll nobody shot anything on.
+  const [failed, setFailed] = useState(false);
   const [people, setPeople] = useState(new Map());
-  const [who, setWho] = useState("all");
+  const [whose, setWho] = useState("all");
   const [open, setOpen] = useState(null); // index into shown
   const [dialog, setDialog] = useState(null);
-  // Picking photos for a post: their ids, in the order picked (null when not picking).
+  // Selecting photos to save, share or post: their ids, in the order tapped (null when not selecting).
   const [picking, setPicking] = useState(null);
   const [posting, setPosting] = useState(false);
   // The first time this device opens it, the prints develop in front of you.
   const [reveal] = useState(() => !rollSeen(roll.id) && !motionReduced());
   const owner = roll.ownerId === me();
 
-  useEffect(() => {
-    fetchRollPhotos(roll.id).then((list) => { setPhotos(list); markRollSeen(roll.id); }).catch(() => setPhotos([]));
+  const load = useCallback(() => {
+    setFailed(false);
+    return fetchRollPhotos(roll.id).then((list) => { setPhotos(list); markRollSeen(roll.id); }).catch(() => setFailed(true));
   }, [roll.id]);
+  useEffect(() => { load(); }, [load]);
   useEffect(() => {
     const ids = [...new Set((photos || []).map((p) => p.authorId))];
     if (ids.length) fetchProfiles(ids).then(setPeople).catch(() => {});
@@ -489,11 +509,16 @@ function Developed({ roll, onChange }) {
     for (const p of photos || []) m.set(p.authorId, (m.get(p.authorId) || 0) + 1);
     return [...m.entries()].sort((a, b) => b[1] - a[1]);
   }, [photos]);
+  // Back to everyone's once the person picked has no photos left (their last one was deleted).
+  const who = whose === "all" || counts.some(([id]) => id === whose) ? whose : "all";
   const shown = useMemo(() => (photos || []).filter((p) => who === "all" || p.authorId === who), [photos, who]);
+  const place = useMemo(() => new Map((photos || []).map((p, i) => [p.id, i])), [photos]);
+  const fileName = (p) => exportName(roll.title, (place.get(p.id) ?? 0) + 1, photos?.length || 1);
   const name = (uid) => (uid === me() ? "You" : `@${people.get(uid)?.username || "someone"}`);
   const date = new Date(tsMillis(roll.developAt)).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
 
   const postPicked = async () => {
+    if (!picking?.length || picking.length > MAX_SLIDES) return;
     setPosting(true);
     try {
       const files = await pickedRollFiles(photos, picking);
@@ -535,31 +560,26 @@ function Developed({ roll, onChange }) {
 
       {shown.length > 0 && !picking && (
         <div className="mt-4 flex justify-center">
-          <Button icon={Share2} onClick={() => setPicking([])}>Pick photos to post</Button>
+          <Button icon={ListChecks} onClick={() => setPicking([])}>Select photos</Button>
         </div>
       )}
 
-      {photos === null && <div className="mt-5 grid grid-cols-3 gap-1">{Array.from({ length: 9 }, (_, i) => <Skeleton key={i} className="aspect-[3/4] !rounded-[4px]" />)}</div>}
+      {failed && photos === null && (
+        <ErrorState compact title="Couldn't load the photos" body="Your photos are safe. Check your connection and try again." onRetry={load} />
+      )}
+      {!failed && photos === null && <div className="mt-5 grid grid-cols-3 gap-1">{Array.from({ length: 9 }, (_, i) => <Skeleton key={i} className="aspect-[3/4] !rounded-[4px]" />)}</div>}
       {photos?.length === 0 && <EmptyState compact icon={Aperture} title="Nobody shot anything" body="This roll developed empty." />}
       {shown.length > 0 && picking && (
-        <div className="mt-5 pb-28">
-          <p className="mb-3 text-center text-caption text-fg-subtle">Tap photos in the order you want them, up to {MAX_SLIDES}. You can still change the order before posting.</p>
-          <PickablePhotos photos={shown} picked={picking} onChange={setPicking} />
+        <div className="mt-5 pb-44">
+          <p className="mb-3 text-center text-caption text-fg-subtle">
+            Tap the photos you want, then save, share or post them. A post takes up to {MAX_SLIDES}, in the order you tap.
+          </p>
+          <PickablePhotos select photos={shown} picked={picking} onChange={setPicking} />
         </div>
       )}
-      {picking && (
-        <div className="fixed inset-x-0 bottom-0 z-nav border-t border-line bg-canvas/95 px-4 pb-safe pt-3 backdrop-blur glass-solid">
-          <div className="mx-auto max-w-2xl space-y-2 pb-3">
-            <OthersNote photos={photos} picked={picking} />
-            <div className="flex items-center gap-3">
-              <Button variant="ghost" onClick={() => setPicking(null)}>Cancel</Button>
-              <span className="flex-1 text-caption text-fg-subtle tabular">{picking.length ? `${picking.length} picked` : "None picked yet"}</span>
-              <Button variant="primary" disabled={!picking.length} loading={posting} onClick={postPicked}>
-                Post {picking.length > 1 ? `${picking.length} photos` : "photo"}
-              </Button>
-            </div>
-          </div>
-        </div>
+      {picking && photos && (
+        <SelectBar roll={roll} photos={photos} shown={shown} picked={picking} onPick={setPicking}
+          onClose={() => setPicking(null)} onPost={postPicked} posting={posting} />
       )}
       {shown.length > 0 && !picking && (
         <ul className="mt-5 grid grid-cols-3 gap-1" aria-label="Photos">
@@ -575,7 +595,7 @@ function Developed({ roll, onChange }) {
       )}
 
       {open !== null && shown[open] && (
-        <Viewer photos={shown} index={open} onIndex={setOpen} onClose={() => setOpen(null)} name={name}
+        <Viewer photos={shown} index={open} onIndex={setOpen} onClose={() => setOpen(null)} name={name} fileName={fileName}
           canDelete={(p) => p.authorId === me() || owner} onDelete={remove}
           onPost={async (p) => {
             try { const file = await photoFile(p, `roll-${p.id}.jpg`); setOpen(null); openComposer({ kind: "post", files: [file] }); }
@@ -587,9 +607,10 @@ function Developed({ roll, onChange }) {
   );
 }
 
-function Viewer({ photos, index, onIndex, onClose, name, canDelete, onDelete, onPost }) {
+function Viewer({ photos, index, onIndex, onClose, name, fileName, canDelete, onDelete, onPost }) {
   const toast = useToast();
   const p = photos[index];
+  const ways = rollExportWays();
   const touch = useRef(null);
   const go = useCallback((d) => onIndex((i) => Math.min(photos.length - 1, Math.max(0, i + d))), [onIndex, photos.length]);
   useEffect(() => {
@@ -602,23 +623,24 @@ function Viewer({ photos, index, onIndex, onClose, name, canDelete, onDelete, on
     return () => window.removeEventListener("keydown", onKey, true);
   }, [go, onClose]);
 
+  // The photo as a file, fetched once: the share sheet only opens soon after
+  // a tap, so where there is one the file is fetched as the photo is shown.
+  const held = useRef(null);
+  const file = useCallback(() => {
+    if (held.current?.id !== p.id) held.current = { id: p.id, made: photoFile(p, fileName(p)) };
+    return held.current.made;
+  }, [p, fileName]);
+  const sheet = ways.share;
+  useEffect(() => { if (sheet) file().catch(() => {}); }, [sheet, file]);
+
   const save = async () => {
-    try {
-      const file = await photoFile(p, `mesh-roll-${p.id}.jpg`);
-      const href = URL.createObjectURL(file);
-      const a = document.createElement("a");
-      a.href = href;
-      a.download = file.name;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(href), 1000);
-    } catch { toast({ tone: "error", title: "Couldn't save that photo" }); }
+    try { downloadFile(await file()); }
+    catch { held.current = null; toast({ tone: "error", title: "Couldn't save that photo", body: "Check your connection and try again." }); }
   };
   const share = async () => {
     try {
-      const file = await photoFile(p, `mesh-roll-${p.id}.jpg`);
-      if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] });
-      else return save();
-    } catch (err) { if (err?.name !== "AbortError") toast({ tone: "error", title: "Couldn't share that photo" }); }
+      if (await shareFiles([await file()]) === "blocked") toast({ title: "Tap again to open the share sheet" });
+    } catch { held.current = null; toast({ tone: "error", title: "Couldn't share that photo", body: "Check your connection and try again." }); }
   };
 
   return (
@@ -636,8 +658,15 @@ function Viewer({ photos, index, onIndex, onClose, name, canDelete, onDelete, on
         {index < photos.length - 1 && <button type="button" onClick={() => go(1)} aria-label="Next photo" className="press absolute right-2 hidden h-11 w-11 items-center justify-center rounded-full bg-white/15 md:flex"><ChevronRight size={24} aria-hidden="true" /></button>}
       </div>
       <div className="flex items-center justify-center gap-2 px-4 pb-safe pt-3">
-        <Button className="!bg-white/15 !text-white" icon={Download} onClick={save}>Save</Button>
-        <Button className="!bg-white/15 !text-white" icon={Share2} onClick={share}>Share</Button>
+        {/* An iPhone saves to Photos from the share sheet, so there it's one button. */}
+        {ways.save === "sheet" ? (
+          <Button className="!bg-white/15 !text-white" icon={Share2} onClick={share}>Save or share</Button>
+        ) : (
+          <>
+            <Button className="!bg-white/15 !text-white" icon={Download} onClick={save}>Save</Button>
+            {ways.share && <Button className="!bg-white/15 !text-white" icon={Share2} onClick={share}>Share</Button>}
+          </>
+        )}
         <Button variant="primary" onClick={() => onPost(p)}>Post</Button>
         {canDelete(p) && <IconButton icon={Trash2} label="Delete photo" tone="overlay" onClick={() => onDelete(p)} />}
       </div>
