@@ -1,8 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Timestamp } from "firebase/firestore";
-import { MapPin, Globe, Lock, Users, ChevronDown, ChevronRight, Check, Aperture } from "lucide-react";
-import { createEvent, isEventFull, friendsGoingLabel, startGatheringRoll } from "../lib/db";
+import { MapPin, Globe, Lock, Users, ChevronDown, ChevronRight, Check, Aperture, ImagePlus, Trash2 } from "lucide-react";
+import { createEvent, deletePoster, isEventFull, friendsGoingLabel, startGatheringRoll, uploadPoster } from "../lib/db";
+import { uploadProblem } from "../lib/imageCheck";
 import Avatar from "./ui/Avatar";
+import MediaImg from "./ui/MediaImg";
 import { LIMITS, validateText } from "../lib/validate";
 import { checkName, markPosted } from "../lib/moderation";
 import { navigate } from "../lib/router";
@@ -34,7 +36,7 @@ export function FriendsLine({ friends, people }) {
           <span key={f.id} className="rounded-full ring-2 ring-surface"><Avatar profile={people?.get(f.id) || { username: f.username }} size={20} /></span>
         ))}
       </span>
-      <span className="min-w-0 truncate">{friendsGoingLabel(friends)}</span>
+      <span className="min-w-0 line-clamp-2">{friendsGoingLabel(friends)}</span>
     </span>
   );
 }
@@ -43,6 +45,7 @@ export function GatheringCard({ event, myStatus, friends, people }) {
   const date = event.startsAt?.toDate ? event.startsAt.toDate() : null;
   const past = date && date < new Date();
   const full = isEventFull(event);
+  const poster = !!event.posterUrl;
 
   return (
     <button type="button" onClick={() => navigate(`/gatherings/${event.id}`)}
@@ -69,8 +72,60 @@ export function GatheringCard({ event, myStatus, friends, people }) {
         </span>
         <FriendsLine friends={friends} people={people} />
       </span>
-      <ChevronRight size={18} className="shrink-0 text-fg-subtle" aria-hidden="true" />
+      {poster ? (
+        <span className="h-[84px] w-[64px] shrink-0 overflow-hidden rounded-control bg-surface-2" aria-hidden="true">
+          <MediaImg src={event.posterUrl} alt="" loading="lazy" className="h-full w-full object-cover" placeholderClass="h-full w-full" />
+        </span>
+      ) : (
+        <ChevronRight size={18} className="shrink-0 text-fg-subtle" aria-hidden="true" />
+      )}
     </button>
+  );
+}
+
+/**
+ * Choosing a gathering's poster in its form: a flyer or a photo. `value` is
+ * { url, width, height } for one already up, or { file, preview } for one
+ * just picked (uploaded when the form is saved).
+ */
+function PosterField({ value, onChange, error }) {
+  const input = useRef(null);
+  const shown = value?.preview || value?.url || "";
+  const pick = (e) => {
+    const file = [...(e.target.files || [])].find((f) => f.type.startsWith("image/"));
+    e.target.value = "";
+    if (file) onChange({ file, preview: URL.createObjectURL(file) });
+  };
+  // A picked file's preview is let go of when it's replaced or the form closes.
+  useEffect(() => () => { if (value?.preview) URL.revokeObjectURL(value.preview); }, [value]);
+  return (
+    <div>
+      <p className="mb-1.5 text-callout font-medium">Poster <span className="font-normal text-fg-subtle">(optional)</span></p>
+      {shown ? (
+        <div className="flex items-end gap-3">
+          <span className="h-[150px] w-[120px] shrink-0 overflow-hidden rounded-control bg-surface-2">
+            {value?.preview
+              ? <img src={value.preview} alt="The poster you picked" className="h-full w-full object-cover" />
+              : <MediaImg src={value.url} alt="The gathering's poster" className="h-full w-full object-cover" placeholderClass="h-full w-full" />}
+          </span>
+          <div className="flex flex-col gap-2">
+            <Button size="sm" icon={ImagePlus} onClick={() => input.current?.click()}>Change</Button>
+            <Button size="sm" variant="danger-ghost" icon={Trash2} onClick={() => onChange(null)}>Remove</Button>
+          </div>
+        </div>
+      ) : (
+        <button type="button" onClick={() => input.current?.click()}
+          className="press flex min-h-20 w-full items-center gap-3 rounded-card border border-dashed border-field px-4 text-left hover:bg-surface-2">
+          <ImagePlus size={22} className="shrink-0 text-accent-text" aria-hidden="true" />
+          <span>
+            <span className="block text-callout font-semibold">Add a poster</span>
+            <span className="block text-caption text-fg-muted">A flyer or a photo. It goes at the top of the gathering and on its card in What's on.</span>
+          </span>
+        </button>
+      )}
+      <input ref={input} type="file" accept="image/*" className="hidden" onChange={pick} tabIndex={-1} aria-hidden="true" />
+      <div aria-live="polite"><InlineMessage>{error}</InlineMessage></div>
+    </div>
   );
 }
 
@@ -94,8 +149,10 @@ export function GatheringForm({ initial, groupId = "", submitLabel, onSubmit, on
     guestPosting: initial?.guestPosting || "guests",
     roll: false,
   });
+  const [poster, setPoster] = useState(() => (initial?.posterUrl ? { url: initial.posterUrl, width: initial.posterWidth || 0, height: initial.posterHeight || 0 } : null));
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(null); // percent, while the poster goes up
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
   const submit = async (e) => {
@@ -122,15 +179,43 @@ export function GatheringForm({ initial, groupId = "", submitLabel, onSubmit, on
     if (Object.keys(errs).length) return;
 
     setBusy(true);
+    // A new poster goes up first; one replaced or removed is deleted once the
+    // gathering has saved, and one that went up for a save that failed goes too.
+    let posterFields = poster?.url
+      ? { posterUrl: poster.url, posterWidth: poster.width || 0, posterHeight: poster.height || 0 }
+      : { posterUrl: "", posterWidth: 0, posterHeight: 0 };
+    let uploaded = "";
+    if (poster?.file) {
+      try {
+        setUploading(0);
+        posterFields = await uploadPoster(poster.file, setUploading);
+        uploaded = posterFields.posterUrl;
+      } catch (err) {
+        // The image check's and the upload's own messages are written for people.
+        setErrors({ poster: err?.name === "UploadError" ? err.message : uploadProblem(err, "The poster didn't upload. Check your connection and try again.") });
+        setBusy(false);
+        setUploading(null);
+        return;
+      }
+      setUploading(null);
+    }
+    // A gathering that never had one keeps its document lean.
+    if (!initial && !posterFields.posterUrl) posterFields = {};
     try {
       await onSubmit({
         title: name, description: vDesc.text, location: vLoc.text,
         startsAt: Timestamp.fromDate(when), privacy: form.privacy,
         ticketUrl: form.ticketUrl.trim(), showGuestList: form.showGuestList,
         capacity: cap, guestPosting: form.guestPosting,
+        ...posterFields,
       }, { roll: form.roll && !initial?.rollId });
+      if (initial?.posterUrl && initial.posterUrl !== posterFields.posterUrl) deletePoster(initial.posterUrl);
     } catch (err) {
       console.error(err);
+      if (uploaded) {
+        deletePoster(uploaded);
+        // Kept as the picked file, so trying again uploads it again.
+      }
       setErrors({ submit: err?.code === "permission-denied"
         ? "That was turned down. In some circles only admins can plan gatherings."
         : "Couldn't save the gathering. Check your connection. Everything you entered is still here." });
@@ -166,11 +251,14 @@ export function GatheringForm({ initial, groupId = "", submitLabel, onSubmit, on
           <div aria-live="polite" className="min-w-0"><InlineMessage>{errors.submit}</InlineMessage></div>
           <div className="flex shrink-0 gap-2">
             <Button onClick={onClose}>Cancel</Button>
-            <Button type="submit" form="gathering-form" variant="primary" loading={busy}>{submitLabel}</Button>
+            <Button type="submit" form="gathering-form" variant="primary" loading={busy && uploading === null}>
+              {uploading !== null ? `Uploading the poster ${uploading}%` : submitLabel}
+            </Button>
           </div>
         </div>
       }>
       <form id="gathering-form" onSubmit={submit} className="space-y-5" noValidate>
+        <PosterField value={poster} onChange={(v) => { setPoster(v); setErrors((e) => ({ ...e, poster: "" })); }} error={errors.poster} />
         <Field label="Name" error={errors.title} count={form.title.length} max={LIMITS.eventTitle.max}>
           <Input value={form.title} onChange={set("title")} maxLength={LIMITS.eventTitle.max} placeholder="e.g. Sunday park run" />
         </Field>

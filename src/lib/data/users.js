@@ -309,6 +309,24 @@ export async function fetchMyFollowingSet() {
   return set;
 }
 
+// Friends: the people you follow who follow you back, found among `ids`
+// (people you follow) in your own followers list, 30 at a time, and kept
+// for ten minutes so lists of gatherings don't each ask again.
+let mutuals = { key: "", at: 0, set: null };
+export async function fetchMutuals(followingIds) {
+  const uid = me();
+  const ids = [...(followingIds || [])].filter(Boolean).slice(0, 300);
+  if (!uid || !ids.length) return new Set();
+  const key = `${uid}|${[...ids].sort().join(",")}`;
+  if (mutuals.key === key && Date.now() - mutuals.at < 600000) return mutuals.set;
+  const chunks = [];
+  for (let i = 0; i < ids.length; i += 30) chunks.push(ids.slice(i, i + 30));
+  const snaps = await Promise.all(chunks.map((c) => getDocs(query(collection(db, "users", uid, "followers"), where(documentId(), "in", c)))));
+  const set = new Set(snaps.flatMap((s) => s.docs.map((d) => d.id)));
+  mutuals = { key, at: Date.now(), set };
+  return set;
+}
+
 export async function followsMe(uid) {
   const snap = await getDoc(doc(db, "users", uid, "following", me())).catch(() => null);
   return !!snap?.exists();

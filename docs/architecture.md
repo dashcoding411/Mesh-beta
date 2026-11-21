@@ -581,7 +581,35 @@ readers, and the rules run the hate filter over them; the editor runs
   they delete their account (only the uploader can delete a file there): a
   known gap, see Limitations.
 
+- **Collages** (`components/rolls/Collage.jsx`, `lib/collage.js`). From the
+  select bar: a photo-booth strip (up to 4, in frames of one shape, cropped
+  so the date stamp stays in the corner), a grid (up to 9, every photo whole)
+  or a spread of prints (up to 6, tilted, on a cutting-mat grid), on light or
+  dark paper, with the roll's name, the date in LED digits and the Mesh mark
+  with joinmesh.social on the bottom border, never over a photo. Each photo
+  is drawn down to the size needed first; the collage is drawn again as the
+  style or paper changes, so it's ready before Save or Share is tapped (the
+  share sheet only opens straight after a tap). Made on the device; nothing
+  is uploaded.
+
 ## Rolls camera (`components/rolls`, `lib/digicam.js`, `lib/shutter.js`)
+
+**Holding up through a night** (12 to 21 November 2026 fixes):
+
+- The flash (`torch`) is applied with the constraints the camera was opened
+  with: `applyConstraints` replaces them all, and some phones fell back to
+  their smallest picture after the first flash, changing the viewfinder's
+  shape and softening every later shot.
+- Shots develop one after another in the background (at most two waiting,
+  each a full-size frame), so the shutter is ready again as soon as the frame
+  is grabbed; `developFrame` pauses between its heavy steps so taps get a
+  turn. Every canvas is emptied once used (`width = height = 0`): Safari frees
+  canvas memory slowly, and a run of shots could use up its allowance, after
+  which drawing fails.
+- `useCamera`'s watchdog plays a picture that has stopped moving again after
+  2.5 seconds, and reopens the camera after 6 (at most three times a minute).
+- The camera's turn (`useTurn`) is read again 150 ms and 600 ms after the
+  phone turns, since the angle and the window's size can arrive apart.
 
 The roll camera is a mid-2000s compact. Shots get a buzz, a synthesised
 shutter click, blades and "TAKEN". Zoom is a W/T rocker (held), a pinch, or
@@ -905,6 +933,24 @@ or Members tabs.
 Gatherings are public or private, optionally in a circle, with capacity
 enforced by coupling "going" RSVPs to the head count in one batch. Calendar
 export (`.ics`) provides reminders.
+
+- **Posters** (`posterUrl`, `posterWidth`, `posterHeight`). The host picks
+  one in the gathering's form; it's checked on the device like any photo and
+  stored on the media Worker (`uploadPoster`, `uploadPhotos` with
+  `cloud: true`; inline where the Worker isn't set up). The rules
+  (`posterOk`) only take the host's own upload. It shows across the top of
+  the gathering (`Poster` in GatheringPage.jsx: a frame between 4:5 and 2:1
+  on a blurred copy of itself, tap for all of it), on cards in What's on and
+  circles, on the signed-out page, and as the picture on a shared link (the
+  edge Worker). A replaced or removed poster, and the poster of a cancelled
+  gathering, is deleted by the host's device.
+- **Photos.** The host can add photos any time; people going can add theirs
+  from the start; nobody after 30 days (`canAddEventPhotos`, the rules).
+- **Friends going.** Friends are people you follow who follow you back
+  (`fetchMutuals`: your own followers list, read only for the people you
+  follow, 30 at a time, kept for ten minutes). Cards and the gathering's page
+  show friends who replied Going, where the guest list is shown
+  (`fetchFriendsGoing`, `useFriendsGoing`: the next 20 gatherings in a list).
 
 ## News
 

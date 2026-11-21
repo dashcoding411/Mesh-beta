@@ -188,7 +188,8 @@ export async function describe(env, kind, id) {
     return {
       title: clip(g.title, 110),
       description: clip([when, g.description].filter(Boolean).join(" · "), 200),
-      image: imageFor(env, g.coverUrl || g.photoUrl),
+      // Its poster, when it has one, is the picture on a shared link.
+      image: imageFor(env, g.posterUrl),
       type: "website",
       event: g.startsAt ? {
         name: clip(g.title, 150),

@@ -8,7 +8,7 @@ import RichText from "./ui/RichText";
 import Button from "./ui/Button";
 import { EmptyState, Skeleton } from "./ui/States";
 import { DateBlock } from "./Events";
-import { CalendarButtons } from "./GatheringPage";
+import { CalendarButtons, Poster } from "./GatheringPage";
 
 // Signed-out view of a public gathering.
 export default function PublicGathering({ eventId }) {
@@ -32,6 +32,7 @@ export default function PublicGathering({ eventId }) {
           )}
           {event && (
             <article>
+              <Poster event={event} />
               <div className="flex gap-4">
                 <DateBlock date={date} size={64} />
                 <div className="min-w-0 flex-1">

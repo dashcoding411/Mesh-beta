@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Download, Share2 } from "lucide-react";
+import { Download, LayoutGrid, Send, Share2 } from "lucide-react";
 import { rollPhotoFile, MAX_SLIDES } from "../../lib/db";
 import { downloadFile, exportName, inParts, shareFiles } from "../../lib/rollExport";
 import { rollExportWays } from "../../lib/rollWays";
@@ -7,6 +7,7 @@ import Button from "../ui/Button";
 import { Spinner } from "../ui/States";
 import { useToast } from "../ui/toast-context";
 import { OthersNote } from "./RollPicker";
+import Collage from "./Collage";
 
 // Photos per share sheet. A whole roll at once is a lot for a phone to hand
 // over, so a bigger selection goes in parts, each from its own tap.
@@ -19,6 +20,20 @@ const GAP_MS = 350;
 
 const photosWord = (n) => `${n} ${n === 1 ? "photo" : "photos"}`;
 
+// One of the bar's actions: an icon over a short label, so four fit across a phone.
+function Action({ icon: Icon, label, primary = false, disabled = false, loading = false, onClick }) {
+  return (
+    <button type="button" onClick={onClick} disabled={disabled || loading} aria-busy={loading || undefined}
+      className={`press flex min-h-[58px] min-w-0 flex-col items-center justify-center gap-1 rounded-control px-1.5 text-caption font-semibold
+        disabled:cursor-not-allowed disabled:opacity-50 ${primary
+        ? "bg-accent text-white shadow-raised hover:bg-accent-hover"
+        : "border border-line-strong bg-surface-2 text-fg hover:bg-surface-3"}`}>
+      {loading ? <Spinner size={20} /> : <Icon size={20} strokeWidth={2} aria-hidden="true" />}
+      <span className="max-w-full truncate leading-tight">{label}</span>
+    </button>
+  );
+}
+
 /**
  * The bar under a developed roll while photos are being selected: save them
  * to the device, hand them to the share sheet, or post them. `picked` is the
@@ -30,6 +45,7 @@ export function SelectBar({ roll, photos, shown, picked, onPick, onClose, onPost
   const { save, share } = rollExportWays();
   const [job, setJob] = useState(""); // what's being done right now, in words
   const [next, setNext] = useState(null); // { label, run }: a step that needs a tap of its own
+  const [collage, setCollage] = useState(false);
   const stopped = useRef(false);
   const files = useRef(new Map()); // photo id -> Promise<File>
   const place = useMemo(() => new Map(photos.map((p, i) => [p.id, i])), [photos]);
@@ -145,20 +161,24 @@ export function SelectBar({ roll, photos, shown, picked, onPick, onClose, onPost
         ) : (
           <div className="grid auto-cols-fr grid-flow-col gap-2">
             {save === "sheet" ? (
-              <Button icon={Share2} disabled={!n || working} onClick={startShare}>Save or share</Button>
+              <Action icon={Share2} label="Save or share" disabled={!n || working} onClick={startShare} />
             ) : (
               <>
-                <Button icon={Download} disabled={!n || working} onClick={saveAll}>Save</Button>
-                {share && <Button icon={Share2} disabled={!n || working} onClick={startShare}>Share</Button>}
+                <Action icon={Download} label="Save" disabled={!n || working} onClick={saveAll} />
+                {share && <Action icon={Share2} label="Share" disabled={!n || working} onClick={startShare} />}
               </>
             )}
-            <Button variant="primary" disabled={!n || n > MAX_SLIDES || working} loading={posting} onClick={onPost}>Post</Button>
+            <Action icon={LayoutGrid} label="Collage" disabled={!n || working} onClick={() => setCollage(true)} />
+            <Action icon={Send} label="Post" primary disabled={!n || n > MAX_SLIDES || working} loading={posting} onClick={onPost} />
           </div>
         )}
         {n > MAX_SLIDES && !next && (
           <p className="text-caption text-fg-subtle">A post takes up to {MAX_SLIDES} photos. Save or share as many as you like.</p>
         )}
       </div>
+      {collage && (
+        <Collage roll={roll} photos={picked.map((id) => photos[place.get(id)]).filter(Boolean)} fileFor={fileFor} onClose={() => setCollage(false)} />
+      )}
     </div>
   );
 }

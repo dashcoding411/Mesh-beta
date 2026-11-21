@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, CameraOff, SwitchCamera, Volume2, VolumeX, X, Zap, ZapOff } from "lucide-react";
 import { useCamera } from "../../lib/useCamera";
@@ -33,17 +33,29 @@ function useTurn() {
   };
   const [state, setState] = useState(read);
   useEffect(() => {
-    const on = () => setState(read());
+    // Phones report a turn in pieces: the angle and the window's size can
+    // change a moment apart, in either order, and the last event can come
+    // before both have. So it's read again once things have settled, or the
+    // camera could stay laid out for the way the phone was held before.
+    const timers = [];
+    const on = () => {
+      setState(read());
+      timers.forEach(clearTimeout);
+      timers.length = 0;
+      timers.push(setTimeout(() => setState(read()), 150), setTimeout(() => setState(read()), 600));
+    };
     window.addEventListener("resize", on);
     window.addEventListener("orientationchange", on);
     window.screen?.orientation?.addEventListener?.("change", on);
     return () => {
+      timers.forEach(clearTimeout);
       window.removeEventListener("resize", on);
       window.removeEventListener("orientationchange", on);
       window.screen?.orientation?.removeEventListener?.("change", on);
     };
   }, []);
-  return state;
+  // Only a real change re-lays the camera out.
+  return useMemo(() => state, [state.turn, state.w, state.h]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 // The most the camera offers, up to 4K: the 3:4 frame is cropped from it,
 // so more pixels in means a sharper photo out.
@@ -57,6 +69,10 @@ const ZOOM_SPEED = 0.55; // x per second, at full speed
 const SPIN_UP_MS = 300;
 const EASE = 0.06; // within this much of where it's going, it slows
 const COAST = 0.04; // how far it runs on after letting go
+// Shots develop one after another in the background (see shoot). Each one
+// waiting holds a full-size frame, and phones run short of memory for those,
+// so the shutter waits while this many are still developing.
+const MAX_DEVELOPING = 2;
 const FACING_KEY = "mesh:camera-facing";
 const FLASH_KEY = "mesh:roll-flash";
 const SOUND_KEY = "mesh:roll-sound";
@@ -76,7 +92,9 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
   const [taken, setTaken] = useState(used);
   const [blink, setBlink] = useState(false); // the screen lighting a selfie
   const [shot, setShot] = useState(0); // shots this visit; each one replays the shutter
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false); // grabbing a frame
+  const [developing, setDeveloping] = useState(0);
+  const developQueue = useRef(Promise.resolve());
   const shutterRef = useRef(null);
   const trap = useFocusTrap();
   const left = Math.max(0, SHOTS_PER_PERSON - taken);
@@ -231,21 +249,35 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
   const toggleFlash = () => { write(FLASH_KEY, flash ? "off" : "on"); setFlash(!flash); };
   const toggleSound = () => { write(SOUND_KEY, sound ? "off" : "on"); setSound(!sound); };
 
-  // The back camera's torch where the browser allows it; the screen lights a selfie.
+  // The back camera's torch where the browser allows it; the screen lights a
+  // selfie. applyConstraints replaces everything the camera was opened with,
+  // so the size asked for goes along too: without it, some phones drop to
+  // their smallest picture after the first flash, and the viewfinder changes
+  // shape and every later shot comes out soft.
   const torch = async (on) => {
     const track = streamRef.current?.getVideoTracks()[0];
     if (!track?.getCapabilities?.().torch) return false;
-    try { await track.applyConstraints({ advanced: [{ torch: on }] }); return true; } catch { return false; }
+    try {
+      const { advanced: _old, ...kept } = track.getConstraints?.() || {};
+      await track.applyConstraints({ ...kept, advanced: [{ torch: on }] });
+      return true;
+    } catch { return false; }
+  };
+  // A shot counted at the shutter that never got saved goes back.
+  const giveBack = () => {
+    setTaken((n) => Math.max(used, n - 1));
+    onShot?.(-1);
   };
 
   const shoot = async () => {
-    if (status !== "live" || busy || left <= 0) return;
+    if (status !== "live" || busy || left <= 0 || developing >= MAX_DEVELOPING) return;
     // First, inside the tap: a stalled preview can only be restarted from one.
     const ready = frameReady();
     setBusy(true);
     shutterBuzz();
     if (sound) wakeShutter();
-    let counted = false;
+    let frame = null;
+    let lit = false;
     try {
       const el = videoRef.current;
       if (!(await ready) || !el?.videoWidth) {
@@ -254,7 +286,7 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
       }
       if (flash) {
         if (mirrored) { setBlink(true); await new Promise((r) => setTimeout(r, 140)); }
-        else if (await torch(true)) await new Promise((r) => setTimeout(r, 260));
+        else if ((lit = await torch(true))) await new Promise((r) => setTimeout(r, 260));
       }
       // What the viewfinder shows: the 4:3 middle, narrowed by the zoom.
       // Turned sideways, the frames arrive the right way up for the world, so
@@ -264,33 +296,45 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
       const w = Math.round(whole.w / z);
       const h = Math.round(whole.h / z);
       const crop = { x: Math.round(whole.x + (whole.w - w) / 2), y: Math.round(whole.y + (whole.h - h) / 2), w, h };
-      // Grab the frame now; developing it can take a moment.
-      const frame = document.createElement("canvas");
+      // Grab the frame now; developing it takes a moment, in the background.
+      frame = document.createElement("canvas");
       frame.width = crop.w;
       frame.height = crop.h;
       frame.getContext("2d").drawImage(el, crop.x, crop.y, crop.w, crop.h, 0, 0, crop.w, crop.h);
-      if (flash && !mirrored) torch(false);
-      if (sound) shutterClick();
-      setBlink(false);
-      setShot((n) => n + 1);
-      setTaken((n) => n + 1);
-      onShot?.(1);
-      counted = true;
-      const developed = await developFrame(frame, { x: 0, y: 0, w: crop.w, h: crop.h }, { flash, mirrored });
-      queueShot(roll, developed, (err) => {
-        setTaken((n) => Math.max(used, n - 1));
-        onShot?.(-1);
-        toast({ tone: "error", title: "A shot didn't save", body: err?.name === "UnsafeImageError" ? err.message : "You still have it to use." });
-      });
     } catch {
-      // Counted but never developed: the shot goes back.
-      if (counted) { setTaken((n) => Math.max(used, n - 1)); onShot?.(-1); }
+      if (frame) frame.width = frame.height = 0;
+      frame = null;
       toast({ tone: "error", title: "Couldn't take that shot", body: "No shot was used." });
     } finally {
-      setBusy(false);
+      if (lit) torch(false);
       setBlink(false);
-      if (flash && !mirrored) torch(false);
+      setBusy(false);
     }
+    if (!frame) return;
+
+    if (sound) shutterClick();
+    setShot((n) => n + 1);
+    setTaken((n) => n + 1);
+    onShot?.(1);
+    // The camera is ready again now. Developing is heavy, so shots take turns,
+    // and each frame is let go of once it's done with (phones only have so
+    // much memory for pictures, and a night of shots used to run out of it).
+    const look = { flash, mirrored, date: new Date() };
+    setDeveloping((n) => n + 1);
+    developQueue.current = developQueue.current
+      .then(() => developFrame(frame, { x: 0, y: 0, w: frame.width, h: frame.height }, look))
+      .then((developed) => queueShot(roll, developed, (err) => {
+        giveBack();
+        toast({ tone: "error", title: "A shot didn't save", body: err?.name === "UnsafeImageError" ? err.message : "You still have it to use." });
+      }))
+      .catch(() => {
+        giveBack();
+        toast({ tone: "error", title: "Couldn't take that shot", body: "No shot was used." });
+      })
+      .finally(() => {
+        frame.width = frame.height = 0;
+        setDeveloping((n) => n - 1);
+      });
   };
 
   const today = stampText(new Date());
@@ -324,9 +368,9 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
   );
   const shutterButton = (
     <button ref={shutterRef} type="button" onClick={shoot} disabled={status !== "live" || left <= 0}
-      aria-label={left > 0 ? `Take a photo, ${left} left` : "No shots left"}
+      aria-label={left > 0 ? `Take a photo, ${left} left` : "No shots left"} aria-busy={busy || developing >= MAX_DEVELOPING || undefined}
       className="press relative h-[76px] w-[76px] justify-self-center rounded-full border-[5px] border-white disabled:opacity-40">
-      <span className={`absolute inset-[5px] rounded-full bg-white transition-transform ${busy ? "scale-90" : ""}`} aria-hidden="true" />
+      <span className={`absolute inset-[5px] rounded-full bg-white transition-transform ${busy || developing >= MAX_DEVELOPING ? "scale-90" : ""}`} aria-hidden="true" />
     </button>
   );
   const flipButton = cameras > 1 ? (

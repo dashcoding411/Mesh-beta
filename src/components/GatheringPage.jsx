@@ -8,7 +8,7 @@ import {
   fetchEvent, fetchMyRsvps, setRsvp, RSVP_OPTIONS, fetchGuestList, fetchEventPosts, addEventPost,
   deleteEventPost, toggleEventPostLike, fetchAnnouncements, updateEvent, deleteEvent, inviteToEvent,
   uninviteFromEvent, searchUsers, canPostInEvent, isEventFull, fetchGroupById, openUserProfile, me,
-  eventIcs, googleCalendarUrl, eventUrl, fetchFriendsGoing, friendsGoingLabel, fetchProfiles,
+  eventIcs, googleCalendarUrl, eventUrl, fetchFriendsGoing, fetchMutuals, friendsGoingLabel, fetchProfiles,
   photosOpen, canAddEventPhotos, fetchEventPhotos, addEventPhotos, deleteEventPhoto, MAX_PHOTOS_AT_ONCE, PHOTOS_OPEN_DAYS,
   fetchRoll, startGatheringRoll, isDeveloped, developLabel, tsMillis,
 } from "../lib/db";
@@ -20,6 +20,7 @@ import { shortTime, fullTime, isoTime, plural } from "../lib/format";
 import { useShell } from "./shell/ShellContext";
 import Tabs from "./ui/Tabs";
 import MediaImg from "./ui/MediaImg";
+import Lightbox from "./ui/Lightbox";
 import Button from "./ui/Button";
 import IconButton from "./ui/IconButton";
 import Badge from "./ui/Badge";
@@ -112,6 +113,7 @@ export default function GatheringPage({ eventId }) {
       </header>
 
       <div className="mx-auto max-w-3xl px-4 pb-16 pt-6 md:px-6">
+        <Poster event={event} />
         <div className="flex gap-4">
           <DateBlock date={date} size={64} />
           <div className="min-w-0 flex-1">
@@ -183,11 +185,11 @@ export default function GatheringPage({ eventId }) {
           </a>
         )}
 
-        <Tabs variant="underline" label="Gathering" value={started ? tab : tab === "photos" ? "discussion" : tab} onChange={setTab} className="mt-6"
-          tabs={[{ id: "discussion", label: "Discussion" }, { id: "guests", label: "Guests" }, ...(started ? [{ id: "photos", label: "Photos" }] : [])]} />
+        <Tabs variant="underline" label="Gathering" value={tab} onChange={setTab} className="mt-6"
+          tabs={[{ id: "discussion", label: "Discussion" }, { id: "guests", label: "Guests" }, { id: "photos", label: "Photos" }]} />
         <div role="tabpanel" className="pt-5">
-          {tab === "photos" && started
-            ? <Photos event={event} status={status} />
+          {tab === "photos"
+            ? <Photos event={event} status={status} started={started} />
             : tab === "guests"
               ? <Guests event={event} isHost={isHost} status={status} />
               : <Discussion event={event} status={status} />}
@@ -211,7 +213,7 @@ export default function GatheringPage({ eventId }) {
           onClose={() => setDialog(null)}
           onConfirm={async () => {
             try {
-              await deleteEvent(event.id);
+              await deleteEvent(event.id, event);
               toast({ title: "Gathering cancelled" });
               navigate(event.groupId ? `/circles/${event.groupId}` : "/circles?view=gatherings", { replace: true });
             } catch { toast({ tone: "error", title: "Couldn't cancel the gathering" }); }
@@ -404,7 +406,33 @@ function GatheringRoll({ event, isHost, onStarted }) {
   );
 }
 
-// People you follow who replied Going, when the guest list is shown.
+/**
+ * The gathering's poster across the top. A tall or very wide one sits in a
+ * frame no taller than 4:5 and no wider than 2:1, on a blurred copy of
+ * itself, so it never pushes the details off the screen; tap for all of it.
+ */
+export function Poster({ event }) {
+  const [open, setOpen] = useState(false);
+  if (!event.posterUrl) return null;
+  const ratio = event.posterWidth > 0 && event.posterHeight > 0 ? event.posterWidth / event.posterHeight : 4 / 5;
+  const frame = Math.min(2, Math.max(4 / 5, ratio));
+  const alt = `Poster for ${event.title}`;
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} aria-label={`${alt}. Open it full size`}
+        style={{ aspectRatio: frame }}
+        className="press relative mb-5 block max-h-[min(70vh,560px)] w-full overflow-hidden rounded-card bg-surface-2">
+        {Math.abs(frame - ratio) > 0.01 && (
+          <MediaImg src={event.posterUrl} alt="" aria-hidden="true" className="absolute inset-0 h-full w-full scale-110 object-cover opacity-50 blur-2xl" />
+        )}
+        <MediaImg src={event.posterUrl} alt={alt} className="relative h-full w-full object-contain" placeholderClass="h-full w-full" />
+      </button>
+      {open && <Lightbox src={event.posterUrl} alt={alt} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+// Friends (people you follow who follow you back) who replied Going, when the guest list is shown.
 function FriendsGoing({ event }) {
   const { following } = useShell();
   const [friends, setFriends] = useState([]);
@@ -412,7 +440,7 @@ function FriendsGoing({ event }) {
 
   useEffect(() => {
     let live = true;
-    fetchFriendsGoing([event], following).then(async (m) => {
+    fetchMutuals(following).then((mutual) => fetchFriendsGoing([event], mutual)).then(async (m) => {
       const list = m.get(event.id) || [];
       if (!live) return;
       setFriends(list);
@@ -434,8 +462,8 @@ function FriendsGoing({ event }) {
   );
 }
 
-// Photos from the day, shared by the host and people who went.
-function Photos({ event, status }) {
+// Photos: the host's any time, and from the day, shared by people who went.
+function Photos({ event, status, started }) {
   const toast = useToast();
   const [photos, setPhotos] = useState(null);
   const [progress, setProgress] = useState(null);
@@ -464,7 +492,9 @@ function Photos({ event, status }) {
     } catch (err) {
       setError(err?.name === "UnsafeImageError" || err?.message?.startsWith("You're uploading")
         ? err.message
-        : err?.code === "permission-denied" ? "Only the host and people who went can add photos." : "Couldn't add the photos. Check your connection and try again.");
+        : err?.code === "permission-denied"
+          ? started ? "Only the host and people who went can add photos." : "Until it starts, only the host can add photos."
+          : "Couldn't add the photos. Check your connection and try again.");
     } finally { setProgress(null); }
   };
 
@@ -481,16 +511,20 @@ function Photos({ event, status }) {
     <div className="space-y-4">
       {canAdd ? (
         <div className="rounded-card border border-line bg-surface p-4">
-          <p className="text-callout font-semibold">Share photos from the day</p>
+          <p className="text-callout font-semibold">{started ? "Share photos from the day" : "Add photos for your guests"}</p>
+          {!started && <p className="mt-1 text-caption text-fg-muted">The place, a flyer, or last time. People going can add theirs once it starts.</p>}
           <Button size="sm" variant="primary" icon={ImagePlus} className="mt-3" loading={progress !== null} onClick={() => fileRef.current?.click()}>
             {progress !== null ? `Adding ${progress}%` : "Add photos"}
           </Button>
           <input ref={fileRef} type="file" accept="image/*" multiple className="hidden" onChange={add} tabIndex={-1} aria-hidden="true" />
           <div aria-live="polite" className="mt-2"><InlineMessage>{error}</InlineMessage></div>
         </div>
-      ) : open && !isHost && (
+      ) : !isHost && (open || !started) && (
         <p className="flex items-start gap-2 rounded-card border border-line bg-surface p-4 text-callout text-fg-muted">
-          <Images size={18} className="mt-0.5 shrink-0" aria-hidden="true" /> People who went can add photos here for {PHOTOS_OPEN_DAYS} days after it starts.
+          <Images size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+          {started
+            ? `People who went can add photos here for ${PHOTOS_OPEN_DAYS} days after it starts.`
+            : "Once it starts, everyone going can add photos from the day here."}
         </p>
       )}
 

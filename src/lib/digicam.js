@@ -436,6 +436,7 @@ function halation(ctx, canvas, strength) {
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(mid, 0, 0, canvas.width, canvas.height);
   ctx.restore();
+  small.width = small.height = mid.width = mid.height = 0;
 }
 
 // The picture a cheap lens makes away from the middle: soft, a few pixels
@@ -459,10 +460,16 @@ function lensBlur(canvas) {
   return data;
 }
 
+// A breath between the heavy steps, so taps and the viewfinder's controls
+// get a turn while a shot develops.
+const breathe = () => new Promise((resolve) => setTimeout(resolve, 0));
+
 /**
  * Develops a frame (a <video> or <canvas>, cropped to `crop`) into a
  * Rolls JPEG Blob at up to 2048 px on the long side: the compact's look with
- * the flash on, film's without.
+ * the flash on, film's without. Every canvas it makes is emptied once it's
+ * done with: Safari only frees canvas memory slowly, and a run of shots
+ * could use up what it allows, after which drawing fails.
  */
 export async function developFrame(source, crop, { flash = true, mirrored = false, date = new Date() } = {}) {
   const scale = Math.min(1, OUTPUT_LONG_SIDE / Math.max(crop.w, crop.h));
@@ -477,19 +484,29 @@ export async function developFrame(source, crop, { flash = true, mirrored = fals
   ctx.drawImage(source, crop.x, crop.y, crop.w, crop.h, 0, 0, width, height);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
 
-  const img = ctx.getImageData(0, 0, width, height);
-  lensFringe(img.data, width, height, 1);
-  ctx.putImageData(img, 0, 0);
-  const blur = lensBlur(canvas);
-  gradePixels(img.data, softCopy(img.data, width, height), width, height, { flash, seed: date.getTime() % 100000, blur });
-  ctx.putImageData(img, 0, 0);
-  halation(ctx, canvas, flash ? 0.14 : 0.16);
+  try {
+    const img = ctx.getImageData(0, 0, width, height);
+    await breathe();
+    lensFringe(img.data, width, height, 1);
+    ctx.putImageData(img, 0, 0);
+    await breathe();
+    const blur = lensBlur(canvas);
+    await breathe();
+    const soft = softCopy(img.data, width, height);
+    await breathe();
+    gradePixels(img.data, soft, width, height, { flash, seed: date.getTime() % 100000, blur });
+    ctx.putImageData(img, 0, 0);
+    await breathe();
+    halation(ctx, canvas, flash ? 0.14 : 0.16);
 
-  const stamp = Math.round(height * 0.045);
-  drawStamp(ctx, stampText(date), width - Math.round(width * 0.05), height - Math.round(height * 0.045), stamp);
+    const stamp = Math.round(height * 0.045);
+    drawStamp(ctx, stampText(date), width - Math.round(width * 0.05), height - Math.round(height * 0.045), stamp);
 
-  const blob = await new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Couldn't develop the photo"))), "image/jpeg", JPEG_QUALITY));
-  return { blob, width, height };
+    const blob = await new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Couldn't develop the photo"))), "image/jpeg", JPEG_QUALITY));
+    return { blob, width, height };
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
 }
 
 /** The crop of a `vw` x `vh` frame that fills `aspect` (width / height), centred. */

@@ -179,12 +179,13 @@ export const GUIDES = [
       "Planning a gathering? You can add a roll to it.",
       "Whoever started the roll can develop it early.",
       "Once it's developed, tap **Select photos** and tap the ones you want, or **Select all**. Then **Save** them to your phone, **Share** them with anyone, or **Post** up to 10. On an iPhone, tap **Save or share**, then **Save Images**.",
+      "Tap **Collage** to put the photos you picked on a photo-booth strip, a grid or a spread of prints, with joinmesh.social on the bottom. It's made on your phone, and saves or shares like any photo.",
       "When making a post, you can also tap **From a roll**.",
       "No signal where you're shooting? Keep Mesh open: your shots wait and save once there's a connection.",
       "A roll link asking you to log in even though you're on Mesh? Links open in Safari or the app you tapped them in, not Mesh on your home screen. In Mesh, tap **Scan QR code** in Rolls and point it at the code on your friend's phone, or copy the link and tap **Paste link**.",
     ],
     go: { label: "Open Rolls", path: "/rolls" },
-    keywords: ["roll", "rolls", "camera", "disposable", "film", "party", "photos", "develop", "9am", "digicam"],
+    keywords: ["roll", "rolls", "camera", "disposable", "film", "party", "photos", "develop", "9am", "digicam", "collage", "strip", "photo booth", "save", "download"],
   },
   {
     id: "circles", topic: "together", title: "Joining a circle",
@@ -205,15 +206,16 @@ export const GUIDES = [
     steps: [
       "See what's coming up in **What's on**, or on a circle's page.",
       "Open a gathering and reply **Going**, **Interested**, **Maybe** or **Can't go**.",
-      "You'll see which of your friends are going.",
-      "To plan your own, open What's on and tap **Plan a gathering**.",
+      "You'll see which of your friends are going, on What's on and on the gathering's page. Friends are people you follow who follow you back.",
+      "To plan your own, open What's on and tap **Plan a gathering**. Add a poster, like a flyer or a photo, and it shows at the top and on its card.",
     ],
     tips: [
       "Add a gathering to your calendar from its page.",
       "Turn on Gatherings notifications to get a reminder 2 hours before.",
+      "Hosting? You can add photos to the **Photos** tab any time. Everyone going can add theirs once it starts.",
     ],
     go: { label: "See what's on", path: "/whats-on" },
-    keywords: ["gathering", "gatherings", "event", "events", "meetup", "rsvp", "going", "what's on", "plan"],
+    keywords: ["gathering", "gatherings", "event", "events", "meetup", "rsvp", "going", "what's on", "plan", "poster", "flyer", "friends"],
   },
 
   // Messages and calls

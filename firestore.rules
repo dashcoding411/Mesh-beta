@@ -3027,7 +3027,15 @@ service cloud.firestore {
           && e.get('ticketUrl', '') is string && e.get('ticketUrl', '').size() <= 500
           && (e.get('ticketUrl', '') == '' || e.ticketUrl.matches('^https?://[^ ]+$'))
           && e.startsAt is timestamp && e.startsAt < request.time + duration.value(1100, 'd')
+          && posterOk(e)
           && hateFree(e.title + ' ' + e.description + ' ' + e.location);
+      }
+      // The poster: a photo the host uploaded themselves, or none.
+      function posterOk(e) {
+        return e.get('posterUrl', '') is string
+          && (e.get('posterUrl', '') == '' || ownCloudPhoto(e.posterUrl) || ownInlineImage(e.posterUrl))
+          && e.get('posterWidth', 0) is int && e.get('posterWidth', 0) >= 0 && e.get('posterWidth', 0) <= 20000
+          && e.get('posterHeight', 0) is int && e.get('posterHeight', 0) >= 0 && e.get('posterHeight', 0) <= 20000;
       }
       function eventLimitsOk(e) {
         return e.get('capacity', 0) is int
@@ -3054,7 +3062,8 @@ service cloud.firestore {
         && incomingData().keys().hasOnly([
           'title', 'description', 'location', 'startsAt', 'privacy', 'groupId',
           'ticketUrl', 'showGuestList', 'capacity', 'guestPosting', 'invitees',
-          'hostId', 'hostName', 'goingCount', 'interestedCount', 'createdAt'
+          'hostId', 'hostName', 'goingCount', 'interestedCount', 'createdAt',
+          'posterUrl', 'posterWidth', 'posterHeight'
         ])
         && incomingData().hostId == request.auth.uid
         && isMyName(incomingData().hostName)
@@ -3086,7 +3095,8 @@ service cloud.firestore {
         (isHost()
           && incomingData().diff(resource.data).affectedKeys()
                .hasOnly(['title', 'description', 'location', 'startsAt', 'ticketUrl', 'showGuestList',
-                         'privacy', 'capacity', 'guestPosting', 'invitees', 'rollId'])
+                         'privacy', 'capacity', 'guestPosting', 'invitees', 'rollId',
+                         'posterUrl', 'posterWidth', 'posterHeight'])
           // The gathering's roll: one the host started for it.
           && (!('rollId' in incomingData()) || incomingData().rollId == resource.data.get('rollId', '')
               || (incomingData().rollId is string
@@ -3169,8 +3179,8 @@ service cloud.firestore {
           && (resource.data.authorId == request.auth.uid || ev().hostId == request.auth.uid);
       }
 
-      // Photos from the day: the host and anyone going, from the start until
-      // 30 days after. Images are checked on the device before upload.
+      // Photos: the host any time, and anyone going from the start, until 30
+      // days after it started. Images are checked on the device before upload.
       match /photos/{photoId} {
         function ev() {
           return get(/databases/$(database)/documents/events/$(eventId)).data;
@@ -3188,7 +3198,7 @@ service cloud.firestore {
           && incomingData().createdAt == request.time
           && notSuspended()
           && canViewEvent(ev())
-          && request.time >= ev().startsAt
+          && (request.time >= ev().startsAt || ev().hostId == request.auth.uid)
           && request.time < ev().startsAt + duration.value(30, 'd')
           && (ev().hostId == request.auth.uid
               || get(/databases/$(database)/documents/events/$(eventId)/rsvps/$(request.auth.uid)).data.get('status', '') == 'going');

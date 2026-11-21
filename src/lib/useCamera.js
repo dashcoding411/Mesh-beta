@@ -10,7 +10,10 @@ import { cameraSupported, openStream } from "./cameras";
  *   background), it starts again when Mesh is back on screen;
  * - `frameReady()`, called first thing in a shutter tap, restarts a stalled
  *   preview (a tap may start playback when nothing else can) and waits
- *   briefly for a picture, so a shot is never taken from an empty frame.
+ *   briefly for a picture, so a shot is never taken from an empty frame;
+ * - a picture that stops moving while Mesh is on screen (the phone paused
+ *   the camera, or it froze) is played again, and if that doesn't bring it
+ *   back, the camera is opened again (see the watchdog below).
  * `problem` is the browser's error name, shown as a code when it fails.
  * `size` is compared by value.
  */
@@ -47,7 +50,13 @@ export function useCamera({ facing, audio = false, size = null, active = true })
           if (alive && document.visibilityState === "visible") retry();
         });
         const el = videoRef.current;
-        if (el) { el.srcObject = stream; await el.play().catch(() => {}); }
+        // play() waits for a first frame. A camera that sends none mustn't
+        // leave "Opening the camera" up for good: after two seconds it counts
+        // as open, and the watchdog below takes it from there.
+        if (el) {
+          el.srcObject = stream;
+          await Promise.race([el.play().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 2000))]);
+        }
         const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
         if (!alive) return;
         setCameras(devices.filter((d) => d.kind === "videoinput").length);
@@ -72,6 +81,43 @@ export function useCamera({ facing, audio = false, size = null, active = true })
     document.addEventListener("visibilitychange", onShow);
     return () => document.removeEventListener("visibilitychange", onShow);
   }, [active, retry]);
+
+  // The watchdog. A live camera sends new frames all the time, even of a
+  // still scene, so no new frame for a few seconds means the picture has
+  // stuck: first it's played again, then the camera is reopened. Reopening
+  // happens at most three times a minute, so a camera that's really gone
+  // can't loop; the shutter's frameReady check still covers that case.
+  const restarts = useRef([]);
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!active || status !== "live" || !el) return undefined;
+    let last = performance.now();
+    let seenTime = el.currentTime;
+    let handle = 0;
+    const watchFrames = typeof el.requestVideoFrameCallback === "function";
+    const onFrame = () => { last = performance.now(); handle = el.requestVideoFrameCallback(onFrame); };
+    if (watchFrames) handle = el.requestVideoFrameCallback(onFrame);
+    const timer = setInterval(() => {
+      const now = performance.now();
+      // Hidden, nothing is drawn: the clock starts again on coming back.
+      if (document.visibilityState !== "visible") { last = now; return; }
+      if (!watchFrames && el.currentTime !== seenTime) { seenTime = el.currentTime; last = now; }
+      const stuck = now - last;
+      if (stuck > 2500) el.play().catch(() => {});
+      if (stuck > 6000) {
+        restarts.current = restarts.current.filter((t) => now - t < 60000);
+        if (restarts.current.length < 3) {
+          restarts.current.push(now);
+          last = now;
+          retry();
+        }
+      }
+    }, 1000);
+    return () => {
+      clearInterval(timer);
+      if (handle) el.cancelVideoFrameCallback?.(handle);
+    };
+  }, [active, status, key, retry]);
 
   const frameReady = useCallback(async () => {
     const el = videoRef.current;

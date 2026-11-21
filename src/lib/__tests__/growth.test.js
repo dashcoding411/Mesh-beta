@@ -3,7 +3,7 @@ import { areaChoices, groupWhatsOn, inArea, isOnline, whenGroup } from "../whats
 import { BRIEF_SIZE, pickBrief } from "../newsBrief.js";
 import { activeCounts, retention, signupsByDay } from "../stats.js";
 import { addTime, dayStamp, secondsBetween } from "../timeMeter.js";
-import { friendsGoingLabel, photosOpen } from "../data/events.js";
+import { canAddEventPhotos, friendsGoingLabel, photosOpen } from "../data/events.js";
 import { comparedLabel, durationLabel, recapRows, weekStartOf } from "../data/week.js";
 import { eventLd, injectMeta } from "../../../cloudflare/edge/src/worker.js";
 
@@ -132,7 +132,7 @@ describe("Gatherings", () => {
   it("names friends going", () => {
     expect(friendsGoingLabel([{ username: "ana" }])).toBe("@ana is going");
     expect(friendsGoingLabel([{ username: "ana" }, { username: "ben" }])).toBe("@ana and @ben are going");
-    expect(friendsGoingLabel([{ username: "ana" }, { username: "ben" }, { username: "cy" }])).toBe("@ana and 2 others you follow are going");
+    expect(friendsGoingLabel([{ username: "ana" }, { username: "ben" }, { username: "cy" }])).toBe("@ana and 2 other friends are going");
   });
 
   it("opens photos when it starts, for 30 days", () => {
@@ -140,6 +140,15 @@ describe("Gatherings", () => {
     expect(photosOpen({ startsAt: start }, WED - 60000)).toBe(false);
     expect(photosOpen({ startsAt: start }, WED + DAY)).toBe(true);
     expect(photosOpen({ startsAt: start }, WED + 31 * DAY)).toBe(false);
+  });
+
+  it("lets guests going add photos from the start, and nobody after 30 days", () => {
+    // Signed out in tests, so this is never the host.
+    const ev = { startsAt: { toMillis: () => WED }, hostId: "someone-else" };
+    expect(canAddEventPhotos(ev, "going", WED - 60000)).toBe(false);
+    expect(canAddEventPhotos(ev, "going", WED + DAY)).toBe(true);
+    expect(canAddEventPhotos(ev, "interested", WED + DAY)).toBe(false);
+    expect(canAddEventPhotos(ev, "going", WED + 31 * DAY)).toBe(false);
   });
 
   it("describes a public gathering as a schema.org Event", () => {

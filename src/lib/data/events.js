@@ -7,7 +7,7 @@ import { auth, db } from "../../firebase";
 import { me, snapToList, tsMillis } from "./core.js";
 import { myProfile } from "./users.js";
 import { notify } from "./notifications.js";
-import { uploadPhotos } from "./uploads.js";
+import { deleteCloudMedia, uploadPhotos } from "./uploads.js";
 import { deleteInline } from "./posts.js";
 import { forget, remind } from "../push.js";
 import { siteOrigin } from "../native.js";
@@ -86,7 +86,7 @@ export async function fetchEvent(eventId) {
 
 export async function createEvent({
   title, description, location, startsAt, privacy = "public", groupId = "", ticketUrl = "",
-  showGuestList = true, capacity = 0, guestPosting = "guests",
+  showGuestList = true, capacity = 0, guestPosting = "guests", posterUrl = "", posterWidth = 0, posterHeight = 0,
 }) {
   const user = auth.currentUser;
   const profile = await myProfile();
@@ -101,6 +101,7 @@ export async function createEvent({
     showGuestList,
     capacity: Math.max(0, Math.floor(capacity) || 0), // 0 = no limit
     guestPosting: guestPosting === "host" ? "host" : "guests",
+    ...(posterUrl ? { posterUrl, posterWidth: Math.round(posterWidth) || 0, posterHeight: Math.round(posterHeight) || 0 } : {}),
     invitees: [],
     hostId: user.uid,
     hostName: profile?.username || "unknown",
@@ -121,13 +122,30 @@ export async function updateEvent(eventId, fields) {
   await updateDoc(doc(db, "events", eventId), fields);
 }
 
-/** Clears the discussion and photos first; the host may delete both. */
-export async function deleteEvent(eventId) {
+// The poster: a flyer or a photo at the top of a gathering and on its card.
+// Checked on the device first (lib/imageCheck.js), like any photo.
+
+/** Stores a poster image. Resolves to { posterUrl, posterWidth, posterHeight }. */
+export async function uploadPoster(file, onProgress) {
+  const [stored] = await uploadPhotos([file], onProgress, { cloud: true });
+  return { posterUrl: stored.url, posterWidth: Math.round(stored.width || 0), posterHeight: Math.round(stored.height || 0) };
+}
+
+/** Removes a poster image you uploaded (one replaced, or a gathering that's gone). Best effort. */
+export async function deletePoster(url) {
+  if (!url) return;
+  await deleteCloudMedia(url).catch(() => {});
+  await deleteInline(url).catch(() => {});
+}
+
+/** Clears the discussion and photos first; the host may delete both. The poster goes too. */
+export async function deleteEvent(eventId, event = null) {
   for (const sub of ["photos", "posts"]) {
     const snap = await getDocs(query(collection(db, "events", eventId, sub), limit(300))).catch(() => null);
     for (const d of snap?.docs || []) await deleteDoc(d.ref).catch(() => {});
   }
   await deleteDoc(doc(db, "events", eventId));
+  if (event?.posterUrl && event.hostId === me()) deletePoster(event.posterUrl);
 }
 
 export async function inviteToEvent(eventId, users) {
@@ -282,12 +300,13 @@ export async function toggleEventPostLike(eventId, post, liked) {
   });
 }
 
-// Friends going: people you follow among a gathering's Going replies. Only
-// where the guest list is shown (the rules check), at most 90 follows a card.
+// Friends going: your friends (people you follow who follow you back, from
+// fetchMutuals) among a gathering's Going replies. Only where the guest list
+// is shown (the rules check), at most 90 friends a card.
 
-export async function fetchFriendsGoing(events, followingIds) {
+export async function fetchFriendsGoing(events, friendIds) {
   const out = new Map();
-  const ids = [...followingIds].slice(0, 90);
+  const ids = [...friendIds].slice(0, 90);
   if (!me() || !ids.length) return out;
   const chunks = [];
   for (let i = 0; i < ids.length; i += 30) chunks.push(ids.slice(i, i + 30));
@@ -301,16 +320,17 @@ export async function fetchFriendsGoing(events, followingIds) {
   return out;
 }
 
-/** "@ana is going", "@ana and @ben are going", "@ana and 3 others you follow are going". */
+/** "@ana is going", "@ana and @ben are going", "@ana and 3 other friends are going". */
 export function friendsGoingLabel(friends) {
   const names = friends.map((f) => `@${f.username || "someone"}`);
   if (names.length === 1) return `${names[0]} is going`;
   if (names.length === 2) return `${names[0]} and ${names[1]} are going`;
-  return `${names[0]} and ${names.length - 1} others you follow are going`;
+  return `${names[0]} and ${names.length - 1} other friends are going`;
 }
 
-// Photos from the day: once a gathering starts, the host and anyone going can
-// add photos for everyone who can see the gathering, for 30 days.
+// Photos: the host can add some any time (the place, a flyer, last time),
+// and once it starts anyone going can add photos from the day, for everyone
+// who can see the gathering, until 30 days after it started.
 
 export const PHOTOS_OPEN_DAYS = 30;
 export const MAX_PHOTOS_AT_ONCE = 6;
@@ -321,7 +341,10 @@ export function photosOpen(event, now = Date.now()) {
 }
 
 export function canAddEventPhotos(event, myStatus, now = Date.now()) {
-  return photosOpen(event, now) && (event.hostId === me() || myStatus === "going");
+  const start = tsMillis(event?.startsAt);
+  if (!start || now >= start + PHOTOS_OPEN_DAYS * 86400000) return false;
+  if (event.hostId === me()) return true;
+  return now >= start && myStatus === "going";
 }
 
 export async function fetchEventPhotos(eventId) {

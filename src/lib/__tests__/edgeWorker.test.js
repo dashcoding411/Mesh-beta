@@ -1,11 +1,27 @@
-import { describe as group, expect, it } from "vitest";
-import worker, { injectMeta, plain } from "../../../cloudflare/edge/src/worker.js";
+import { afterEach, describe as group, expect, it, vi } from "vitest";
+import worker, { describe as describePage, injectMeta, plain } from "../../../cloudflare/edge/src/worker.js";
 
 const page = '<!doctype html><html><head><meta charset="utf-8"><title>Mesh</title><meta name="description" content="generic">'
   + '<meta property="og:title" content="generic"><meta name="twitter:card" content="summary"><link rel="canonical" href="https://joinmesh.social/"></head>'
   + '<body><div id="root"></div></body></html>';
 
 group("edge worker", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("uses a gathering's poster as its link picture, and Mesh's own without one", async () => {
+    const env = { FIREBASE_PROJECT: "p", SITE: "https://joinmesh.social" };
+    const answer = (fields) => vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ fields })));
+    const base = { title: { stringValue: "Sunday run" }, privacy: { stringValue: "public" }, startsAt: { timestampValue: "2026-12-06T21:00:00Z" } };
+    answer({ ...base, posterUrl: { stringValue: "https://mesh-media.meshadmin9.workers.dev/p/u1/abc.webp" } });
+    expect((await describePage(env, "gatherings", "g1")).image).toBe("https://mesh-media.meshadmin9.workers.dev/p/u1/abc.webp");
+    answer({ ...base, posterUrl: { stringValue: "mesh-media:abcdefghijklmnopqrst" } });
+    expect((await describePage(env, "gatherings", "g1")).image).toBe("https://joinmesh.social/og/media/abcdefghijklmnopqrst");
+    answer(base);
+    expect((await describePage(env, "gatherings", "g1")).image).toBe("https://joinmesh.social/og-image.png");
+    answer({ ...base, privacy: { stringValue: "private" }, posterUrl: { stringValue: "https://x/y.webp" } });
+    expect(await describePage(env, "gatherings", "g1")).toBe(null);
+  });
+
   it("turns Firestore REST values into plain ones", () => {
     expect(plain({ mapValue: { fields: { a: { stringValue: "x" }, n: { integerValue: "3" }, l: { arrayValue: { values: [{ stringValue: "y" }] } } } } }))
       .toEqual({ a: "x", n: 3, l: ["y"] });
