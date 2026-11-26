@@ -293,12 +293,13 @@ them.
 Firestore bills (and the free plan limits) every document read and written,
 so the busy paths are kept small:
 
-- **Home** reads the latest 60 public posts (`FEED_SIZE`; the feed ends with
-  "You're all caught up"), public circles' posts, followers-only posts and
-  reposts for 30 followed accounts per query, and news only if you follow a
-  journalist. Following reads the people you follow directly instead of the
-  global list. Followers-only posts try an `authorId in` query first and fall
-  back to a query per author if the rules refuse it.
+- **Home** reads the people you follow directly (30 accounts per query),
+  their followers-only posts and reposts, your own latest 12 posts, and news
+  only if you follow a journalist; the feed ends with "You're all caught up".
+  A signed-out visitor's Home reads the latest 60 public posts (`FEED_SIZE`)
+  and public circles' posts instead. Followers-only posts try an
+  `authorId in` query first and fall back to a query per author if the rules
+  refuse it.
 - **Shared lists**: the latest posts, Flicks by kind and listed circles are
   shared between pages for one to five minutes (`sharedList` in
   `data/posts.js`, `fetchGroups`); pull to refresh skips the shared copy. The
@@ -465,29 +466,32 @@ Not yet covered: captions for uploaded video and transcripts for voice notes.
 
 ## Feeds (`lib/algorithm.js`)
 
-Home is newest first (`latestFirst`; a repost counts when it was reposted).
-For you takes everyone's public posts plus followers-only posts from accounts
-the viewer follows; Following keeps only the accounts they follow. Both are
-screened the same way: held posts, hidden words and blocked text are removed,
-borderline posts from accounts the viewer doesn't follow are left out, and
-posts labelled as made with AI are dropped for viewers who hide them (the
-`hideAi` preference, which also applies to Flicks and Explore). Authors label
-their own posts; a moderator can add the label after an "unlabelled AI"
-report.
+Home is only the people the viewer follows (their public and followers-only
+posts, and posts they repost), plus the viewer's own latest posts, newest
+first (`latestFirst`; a repost counts when it was reposted). It ends when
+they're caught up: that's what keeps it from being a doomscroll, so there's
+no For you on Home. A visitor who isn't signed in follows nobody, so their
+Home is everyone's public posts instead. `/following`, from when Home had two
+feeds, opens Home. Posts are screened the same way everywhere: held posts,
+hidden words and blocked text are removed, borderline posts from accounts the
+viewer doesn't follow are left out, and posts labelled as made with AI are
+dropped for viewers who hide them (the `hideAi` preference, which also
+applies to Flicks and For you). Authors label their own posts; a moderator can
+add the label after an "unlabelled AI" report.
 
-Home isn't narrowed by interest. The viewer's interests are chips on Search's
-Explore grid and on Flicks, each narrowing it to posts tagged with that
-interest (`fetchTopicPosts`).
+For you, posts picked for the viewer, is in Search: the ranked grid below the
+search box, with topic chips (the viewer's interests first, then the rest)
+that narrow it to posts tagged with one (`fetchTopicPosts`). Flicks has its
+own interest chips.
 
 Followers-only posts are fetched with a query per followed author (up to 100),
 because the rules have to check each author's follower list.
 
-Public posts from public circles (newest 40, `fetchCirclePosts`) join For
-you, labelled with the circle's name.
+Public posts from public circles (newest 40, `fetchCirclePosts`) join a
+visitor's Home, labelled with the circle's name.
 
-To keep Home from reading like a text timeline: the feed choice is a menu
-rather than two tabs, Strands sit on their own panel (short ones in larger
-text), and the scroll is broken up by "Circles to join" (public circles
+To keep Home from reading like a text timeline: Strands sit on their own panel
+(short ones in larger text), and the scroll is broken up by "Circles to join" (public circles
 sharing the viewer's interests, after the 4th post) and "People you may know"
 (the Search suggestions, after the 9th). Both rows are worked out once per
 visit. Suggestions walk follow lists (a read per entry), so the walk is capped
@@ -502,11 +506,10 @@ for older accounts when they next load their profile), plus the 50 most
 followed accounts for matching on bio and town. Chats show the newest 60
 messages and load earlier ones on request.
 
-Published stories by journalists the viewer follows are mixed into both Home
-feeds by publication time (not in interest topics, and not while News is
-bricked).
+Published stories by journalists the viewer follows are mixed into Home by
+publication time (not while News is bricked).
 
-Flicks and Search's Explore grid are ranked. Posts are scored as expected value per minute of viewer attention so formats
+Flicks and Search's For you grid are ranked. Posts are scored as expected value per minute of viewer attention so formats
 of very different lengths are comparable. Components: author affinity
 (accumulated from interaction weights, `SIGNAL`), social proof (follows,
 reposts by followed accounts, comments), endorsements (saves and sends above
@@ -763,9 +766,9 @@ Only the founder gives the pink check.
 
 Staff accounts (admins and moderators) are work accounts, apart from the
 founder's own personal account (`FOUNDER_UID`): Home is the moderation queue;
-feeds (For you, Following, Flicks, the News list), Messages, Rolls, What's on,
+feeds (Home, Flicks, the News list), Messages, Rolls, What's on,
 the leaderboard and circle discovery show the queue instead; navigation is
-Moderation, Search, Notifications, Settings and Help; Search has no Explore
+Moderation, Search, Notifications, Settings and Help; Search has no For you
 or suggestions; and `needsAccount` refuses posting, liking, following,
 commenting, messaging, stories, joining and replying with "Work accounts only
 moderate". Anything opened from a report (a post, profile, circle, gathering

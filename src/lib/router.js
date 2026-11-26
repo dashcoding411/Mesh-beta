@@ -71,7 +71,8 @@ const OVERLAYS = [
 
 const PAGES = [
   [/^\/$/, () => ({ tab: "home", section: "foryou" })],
-  [/^\/following$/, () => ({ tab: "home", section: "following" })],
+  // Home shows the people you follow now; old Following links land there.
+  [/^\/following$/, () => ({ tab: "home", section: "foryou" })],
   [/^\/flicks(?:\/([^/]+))?$/, (m) => ({ tab: "home", section: "flicks", id: m[1] || null })],
   [/^\/news\/desk$/, () => ({ tab: "home", section: "news", view: "desk" })],
   [/^\/news\/write\/([^/]+)$/, (m) => ({ tab: "home", section: "news", view: "write", id: decodeURIComponent(m[1]) })],

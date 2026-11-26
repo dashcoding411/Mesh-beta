@@ -122,7 +122,7 @@ function LookEditor({ group, onSaved }) {
     <div className="space-y-6">
       <section aria-labelledby="look-banner">
         <h3 id="look-banner" className="text-callout font-semibold">Banner</h3>
-        <p className="mb-2 text-caption text-fg-muted">Wide photos work best (3:1)</p>
+        <p className="mb-2 text-caption text-fg-muted">You crop and zoom it, and see how it&apos;ll look, before it&apos;s saved.</p>
         <CircleBanner group={group} className="h-28 rounded-card" />
         <div className="mt-2 flex flex-wrap gap-2">
           <Button size="sm" icon={ImagePlus} loading={busy === "bannerUrl"} onClick={() => image.choose("bannerUrl")}>

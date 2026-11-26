@@ -30,6 +30,10 @@ export function saveSnapshot(name, data) {
   } catch { /* storage full or blocked: Mesh just opens the slower way */ }
 }
 
+export function forgetSnapshot(name) {
+  try { localStorage.removeItem(PREFIX + name); } catch { /* storage blocked */ }
+}
+
 export function clearSnapshots() {
   try {
     Object.keys(localStorage).filter((k) => k.startsWith(PREFIX)).forEach((k) => localStorage.removeItem(k));

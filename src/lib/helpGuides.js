@@ -47,7 +47,7 @@ export const GUIDES = [
       "Choose **Google**, or type your email address and make a password.",
       "Enter your real birth year. Mesh is only for people 16 and over.",
       "Pick a username and, if you like, a daily limit for Home and Flicks.",
-      "Choose a few interests, so Search, Flicks and Circles show things you care about.",
+      "Choose a few interests, so For you in Search, Flicks and Circles show things you care about.",
     ],
     tips: [
       "Passwords need at least 8 characters, with a capital letter, a number and a symbol.",
@@ -59,12 +59,12 @@ export const GUIDES = [
     id: "find-your-way", topic: "start", title: "Finding your way around",
     summary: "Where everything is, on a phone and on a computer.",
     steps: [
-      "**Home** shows posts. **For you** has everyone's, and **Following** has only people you follow.",
+      "**Home** shows posts from people you follow, newest first, and ends when you're caught up.",
       "On a phone, the bar at the bottom has **Home**, **Messages** and your account.",
       "On a phone, the menu button (three lines, top left) opens everything else: Flicks, News, Circles, Brick mode, Settings and Help.",
       "On a phone, swipe left on Home to open the camera, for a story or to scan a Mesh QR code.",
       "On a computer, all of these are in the sidebar on the left. Settings, Brick mode and Help are under **More**.",
-      "The magnifying glass searches for people, posts, circles and news. Below it, Explore can be narrowed to one of your interests. The bell shows your notifications.",
+      "The magnifying glass searches for people, posts, circles and news. Below it, **For you** has posts picked for you, by topic. The bell shows your notifications.",
     ],
     tips: ["On a computer, point at any button to see its name."],
     go: { label: "Take the full tour", run: "tour" },

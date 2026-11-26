@@ -5,7 +5,7 @@ import {
 } from "lucide-react";
 import { search, recentSearches, rememberSearch, forgetSearch, clearRecentSearches, loadPool } from "../lib/search";
 import { openUserProfile, openPost, openWatch, fetchTopicPosts, me } from "../lib/db";
-import { interestById } from "../lib/interests";
+import { INTEREST_IDS, interestById } from "../lib/interests";
 import { rankFeed } from "../lib/algorithm";
 import { navigate } from "../lib/router";
 import { usePostStates } from "../lib/usePostStates";
@@ -38,7 +38,8 @@ const FILTERS = [
   { id: "gatherings", label: "Gatherings" },
 ];
 
-// Empty state: recent searches, suggestions and an explore mosaic. With a
+// Empty state: recent searches, suggestions and For you (posts picked for the
+// viewer, by topic). With a
 // query: sectioned results from lib/search.js. The query is kept in the URL.
 export default function Search({ initialQuery, filter }) {
   const { following, blocked, muted, hiddenWords, guest } = useShell();
@@ -199,21 +200,25 @@ function Discover({ recent, onPick, onForget, onClear }) {
       )}
       {/* Work accounts look things up; they don't browse. */}
       {!guest && !workAccount && <SuggestedPeople />}
-      {!workAccount && <Explore />}
+      {!workAccount && <ForYou />}
     </>
   );
 }
 
-// The interest Explore is narrowed to, kept while Mesh is open.
+// The topic For you is narrowed to, kept while Mesh is open.
 let lastTopic = "all";
 
-// Explore mosaic, ranked with the feed ranker. The viewer's interests sit
-// above it as chips that narrow it to posts tagged with one.
-function Explore() {
+// For you: posts picked for the viewer, as a mosaic ranked with the feed
+// ranker (Home only has the people they follow). Topic chips above it, the
+// viewer's interests first, narrow it to posts tagged with one.
+function ForYou() {
   const { following, hiddenAuthors, hiddenWords, hideAi, interests, openInterests, guest } = useShell();
+  const topics = useMemo(() => {
+    const mine = (interests || []).filter((id) => INTEREST_IDS.includes(id));
+    return [...mine, ...INTEREST_IDS.filter((id) => !mine.includes(id))];
+  }, [interests]);
   const [chosen, setChosen] = useState(lastTopic);
-  // An interest taken off the list since stops narrowing it.
-  const topic = interests?.includes(chosen) ? chosen : "all";
+  const topic = topics.includes(chosen) ? chosen : "all";
   const [items, setItems] = useState(null);
   const [error, setError] = useState(false);
   const runId = useRef(0);
@@ -234,17 +239,17 @@ function Explore() {
   const pick = (t) => { lastTopic = t; setChosen(t); setItems(null); setError(false); };
 
   return (
-    <section aria-labelledby="explore-h" className="py-4">
-      <h2 id="explore-h" className={`${interests?.length || !guest ? "mb-1" : "mb-3"} px-4 text-title-3 md:px-6`}>Explore</h2>
-      <InterestChips interests={interests} value={topic} onChange={pick} onEdit={guest ? undefined : openInterests} className="mb-2 md:px-6" />
-      {error && <ErrorState compact title="Couldn't load Explore" onRetry={() => { setError(false); setItems(null); load(); }} />}
+    <section aria-labelledby="foryou-h" className="py-4">
+      <h2 id="foryou-h" className="mb-1 px-4 text-title-3 md:px-6">For you</h2>
+      <InterestChips interests={topics} value={topic} onChange={pick} onEdit={guest ? undefined : openInterests} className="mb-2 md:px-6" />
+      {error && <ErrorState compact title="Couldn't load For you" onRetry={() => { setError(false); setItems(null); load(); }} />}
       {items === null && !error && (
         <div className="grid grid-cols-3 gap-0.5 px-0.5">
           {Array.from({ length: 9 }, (_, i) => <Skeleton key={i} className="aspect-square !rounded-none" />)}
         </div>
       )}
       {items?.length === 0 && (topic === "all"
-        ? <p className="px-4 text-callout text-fg-muted md:px-6">Nothing to explore yet. Be the first to post.</p>
+        ? <p className="px-4 text-callout text-fg-muted md:px-6">Nothing here yet. Be the first to post.</p>
         : <EmptyState compact title={`Nothing about ${interestById(topic)?.label || "this"} yet`} body="Posts tagged with this interest show here."
             action={<Button onClick={() => pick("all")}>Show everything</Button>} />)}
       {items?.length > 0 && (

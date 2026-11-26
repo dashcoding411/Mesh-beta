@@ -198,9 +198,9 @@ export async function fetchVideos() {
 }
 
 /** Someone's posts: all of them for the author, public ones plus followers-only for a `follower`. */
-export async function fetchPostsByAuthor(uid, { follower = false } = {}) {
+export async function fetchPostsByAuthor(uid, { follower = false, max = 100 } = {}) {
   if (uid === me()) {
-    return snapToList(await getDocs(query(collection(db, "posts"), where("authorId", "==", uid), orderBy("createdAt", "desc"), limit(100))));
+    return snapToList(await getDocs(query(collection(db, "posts"), where("authorId", "==", uid), orderBy("createdAt", "desc"), limit(max))));
   }
   const [open, followersOnly] = await Promise.all([
     getDocs(query(collection(db, "posts"), where("visibility", "==", "public"), where("authorId", "==", uid),

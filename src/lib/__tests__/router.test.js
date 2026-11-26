@@ -4,6 +4,7 @@ import { afterAuthPath, authPath, matchOverlay, matchPage, resolve, safeNext } f
 describe("matchPage", () => {
   it.each([
     ["/", { tab: "home", section: "foryou" }],
+    ["/following", { tab: "home", section: "foryou" }],
     ["/flicks/abc", { tab: "home", section: "flicks", id: "abc" }],
     ["/news/story1", { tab: "home", section: "news", id: "story1" }],
     ["/circles/c1", { tab: "home", section: "circles", id: "c1" }],

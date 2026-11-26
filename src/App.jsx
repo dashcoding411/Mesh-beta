@@ -105,7 +105,7 @@ const IncomingCall = named(() => import("./components/CallScreen"), "IncomingCal
 const InterestsDialog = named(() => import("./components/Interests"), "InterestsDialog");
 
 const SECTION_TITLES = {
-  foryou: null, following: "Following", flicks: "Flicks", news: "News", circles: "Circles", search: "Search",
+  foryou: null, flicks: "Flicks", news: "News", circles: "Circles", search: "Search",
   notifications: "Notifications", leaderboard: "Leaderboard", whatson: "What's on", rolls: "Rolls", help: "Help",
 };
 
@@ -114,7 +114,7 @@ const SECTION_TITLES = {
 function lockSectionOf(page) {
   if (page.tab !== "home" || page.gatheringId || page.notFound) return null;
   // News is never locked: like messages and calls, it stays open.
-  return { foryou: "feed", following: "feed", search: "feed", circles: "feed", flicks: "flicks" }[page.section] || null;
+  return { foryou: "feed", search: "feed", circles: "feed", flicks: "flicks" }[page.section] || null;
 }
 
 // Pages that belong to an account, and what to tell a signed-out visitor.
@@ -124,7 +124,6 @@ function accountOnly(page) {
   if (page.tab !== "home") return null;
   if (page.section === "news" && page.view) return { title: "Newsroom", body: "Log in to write and review stories." };
   return {
-    following: { title: "Following", body: "Log in to see posts from people you follow." },
     notifications: { title: "Notifications", body: "Log in to see likes, replies and follows." },
   }[page.section] || null;
 }
@@ -544,7 +543,6 @@ export default function App() {
     content = <JoinPage {...joinFor} />;
   } else if (page.tab === "home") {
     switch (page.section) {
-      case "following": content = <HomeFeed key={`following-${feedKey}`} mode="following" />; break;
       case "flicks":
         content = page.id ? <Flicks key={`flicks-${page.id}-${feedKey}`} startId={page.id} /> : <FlicksHome key={`flicks-${feedKey}`} />;
         break;
@@ -560,7 +558,7 @@ export default function App() {
       case "whatson": content = <WhatsOn />; break;
       case "help": content = <Help key={page.id || "home"} guideId={page.id} />; break;
       case "rolls": content = <Rolls rollId={page.id} />; break;
-      default: content = <HomeFeed key={`foryou-${feedKey}`} mode="foryou" />;
+      default: content = <HomeFeed key={`home-${feedKey}`} />;
     }
   } else if (page.tab === "messages") {
     content = <Messages chatId={page.id} />;
@@ -589,7 +587,7 @@ export default function App() {
   // anything opened from a report (a post, profile, circle, gathering or
   // story) still shows.
   if (workAccount && (page.tab === "messages" || (page.tab === "home" && (
-    ["foryou", "following", "flicks", "leaderboard", "whatson", "rolls"].includes(page.section)
+    ["foryou", "flicks", "leaderboard", "whatson", "rolls"].includes(page.section)
     || (page.section === "news" && !page.id && !page.view)
     || (page.section === "circles" && !page.id && !page.gatheringId))))) {
     content = <Moderation />;

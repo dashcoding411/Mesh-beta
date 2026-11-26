@@ -1,5 +1,5 @@
 import {
-  Sparkles, Users, Clapperboard, Newspaper, Blend, Search,
+  Clapperboard, Newspaper, Blend, Search,
   House, MessageCircle, UserRound, Bell, Trophy, CalendarDays, Aperture, LifeBuoy,
 } from "lucide-react";
 
@@ -14,10 +14,10 @@ export const TABS = [
 
 const ALL = {
   search: { id: "search", path: "/search", label: "Search", icon: Search },
-  foryou: { id: "foryou", path: "/", label: "For you", icon: Sparkles },
+  // Home ("foryou" is its old name): the people you follow, newest first.
+  foryou: { id: "foryou", path: "/", label: "Home", icon: House },
   flicks: { id: "flicks", path: "/flicks", label: "Flicks", icon: Clapperboard },
   circles: { id: "circles", path: "/circles", label: "Circles", icon: Blend },
-  following: { id: "following", path: "/following", label: "Following", icon: Users },
   news: { id: "news", path: "/news", label: "News", icon: Newspaper },
   notifications: { id: "notifications", path: "/notifications", label: "Notifications", icon: Bell },
   leaderboard: { id: "leaderboard", path: "/leaderboard", label: "Leaderboard", icon: Trophy },
@@ -26,9 +26,7 @@ const ALL = {
   help: { id: "help", path: "/help", label: "Help", icon: LifeBuoy },
 };
 
-export const FEED_TABS = [ALL.foryou, ALL.following];
-
 export const sectionById = (id) => ALL[id] || ALL.foryou;
 
-/** Sidebar item for a section; feed tabs map to For you. */
-export const sidebarSection = (id) => (id === "following" ? "foryou" : id === "whatson" ? "circles" : id);
+/** Sidebar item for a section. */
+export const sidebarSection = (id) => (id === "whatson" ? "circles" : id);

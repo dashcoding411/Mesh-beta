@@ -6,11 +6,11 @@ import { useShell } from "./ShellContext";
 import { LogoMark } from "../ui/LogoMark";
 
 // Home section header. Mobile adds drawer, search and create buttons;
-// `children` renders below on both (e.g. feed tabs).
+// `children` renders below on both.
 export default function HomeHeader({ section, children, actions, transparent = false }) {
   const { openDrawer, openComposer, noticesUnread, guest, rollsDot, workAccount } = useShell();
   const meta = sectionById(section);
-  const isFeed = section === "foryou" || section === "following";
+  const isFeed = section === "foryou";
 
   return (
     <header className={`top-0 z-nav shrink-0 ${

@@ -1,7 +1,7 @@
 import { Fragment, useRef, useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { Sparkles, Users, Search as SearchIcon, CheckCheck, Camera as CameraIcon } from "lucide-react";
 import {
-  fetchFeed, fetchFollowingPosts, fetchFollowersPosts, fetchFollowedNews, fetchHiddenPostIds, fetchCirclePosts, publicCircles, fetchLiveAds, adRunning, adFits, fetchRepostsBy, fetchPost, me, tsMillis,
+  fetchFeed, fetchFollowingPosts, fetchFollowersPosts, fetchFollowedNews, fetchHiddenPostIds, fetchCirclePosts, publicCircles, fetchLiveAds, adRunning, adFits, fetchRepostsBy, fetchPost, fetchPostsByAuthor, me, tsMillis,
 } from "../lib/db";
 import { latestFirst } from "../lib/algorithm";
 import { hitsHiddenWords } from "../lib/moderation";
@@ -10,7 +10,6 @@ import { usePostStates } from "../lib/usePostStates";
 import { useShell } from "./shell/ShellContext";
 import { useBrick } from "../lib/useBrick";
 import HomeHeader from "./shell/HomeHeader";
-import FeedTabs from "./shell/FeedTabs";
 import Button from "./ui/Button";
 import { EmptyState, ErrorState, Skeleton, Loading, Spinner } from "./ui/States";
 import { useToast } from "./ui/toast-context";
@@ -25,7 +24,7 @@ import GoogleAdCard from "./GoogleAdCard";
 import { useConsent } from "../lib/consent";
 import { adsenseEnabled } from "../lib/adsense";
 import { PhotoNudge } from "./ProfilePhoto";
-import { readSnapshot, saveSnapshot } from "../lib/snapshot";
+import { forgetSnapshot, readSnapshot, saveSnapshot } from "../lib/snapshot";
 
 const PAGE = 12;
 
@@ -39,14 +38,17 @@ const COPY_MS = 24 * 3600e3;
 // the copy saved before an update still opens straight away.)
 const copyName = (key) => `home:${key}:all`;
 
-// For you: everyone's public posts (public circles' included) plus
-// followers-only posts from people you follow. Following: only people you
-// follow. Both newest first, with stories from journalists you follow mixed
-// in by when they were published.
+// Home is the people you follow (and your own posts), newest first, with
+// stories from journalists you follow mixed in by when they were published.
+// It ends when you're caught up, which is what stops it being a doomscroll:
+// posts picked for you are in Search, by topic. A visitor who isn't signed
+// in follows nobody, so sees everyone's public posts (public circles'
+// included) instead.
 const postTime = (p) => (p.kind === "news" ? p.at : Math.max(tsMillis(p.createdAt), ...(p.repostedBy || []).map((r) => r.at)));
 
-export default function HomeFeed({ mode }) {
+export default function HomeFeed() {
   const { following, hiddenAuthors, interests, hiddenWords, hideAi, feedKey, guest, profile } = useShell();
+  const mode = guest ? "everyone" : "following";
   // Directly sold ads that fit what this person told Mesh (see lib/data/ads).
   const [ads, setAds] = useState([]);
   useEffect(() => {
@@ -100,11 +102,11 @@ export default function HomeFeed({ mode }) {
     setError(false);
     if (quiet && !behind) setRefreshing(true);
     try {
-      // Following reads the people you follow directly; For you reads the
-      // latest public posts and public circles.
+      // Members' Home reads the people they follow directly; a visitor's
+      // reads the latest public posts and public circles.
       const followingOnly = mode === "following";
       const circlesP = publicCircles();
-      const [list, followersOnly, hidden, reposts, news, circles, circlePosts] = await Promise.all([
+      const [list, followersOnly, hidden, reposts, news, circles, circlePosts, mine] = await Promise.all([
         followingOnly ? (following.size ? fetchFollowingPosts(following) : []) : fetchFeed({ fresh: quiet }),
         following.size ? fetchFollowersPosts(following) : [],
         fetchHiddenPostIds().catch(() => new Set()),
@@ -112,9 +114,11 @@ export default function HomeFeed({ mode }) {
         following.size ? fetchFollowedNews(following).catch(() => []) : [],
         circlesP,
         followingOnly ? [] : circlesP.then((cs) => (cs.length ? fetchCirclePosts(cs.map((c) => c.id)) : [])),
+        // Your own latest posts, so one you've just shared shows here too.
+        followingOnly ? fetchPostsByAuthor(me(), { max: PAGE }).catch(() => []) : [],
       ]);
       const circleName = new Map(circles.map((c) => [c.id, c.name]));
-      const pool = [...list, ...followersOnly, ...circlePosts];
+      const pool = [...list, ...followersOnly, ...circlePosts, ...mine];
 
       // Annotate reposted posts and fetch any that aren't in the pool.
       const byId = new Map(pool.map((p) => [p.id, { ...p }]));
@@ -135,13 +139,15 @@ export default function HomeFeed({ mode }) {
       const stories = news
         .filter((s) => !hiddenAuthors.has(s.authorId) && !hitsHiddenWords(`${s.title} ${s.standfirst || ""}`, hiddenWords))
         .map((s) => ({ id: `news:${s.id}`, kind: "news", story: s, authorId: s.authorId, at: tsMillis(s.publishedAt) || tsMillis(s.createdAt) }));
-      const feed = mode === "following" ? ordered.filter((p) => following.has(p.authorId) || p.repostedBy?.length) : ordered;
+      const feed = followingOnly ? ordered.filter((p) => following.has(p.authorId) || p.authorId === me() || p.repostedBy?.length) : ordered;
       // Offline, Firestore answers with nothing rather than an error, so an
       // empty answer never replaces last time's feed on screen or on the device.
       if (!feed.length && !stories.length && behind) throw new Error("Nothing came back");
       setPosts([...feed, ...stories].sort((a, b) => postTime(b) - postTime(a)));
       loadedAt.current = Date.now();
       if (feed.length) saveSnapshot(copyName(keepKey), feed.slice(0, PAGE * 2));
+      // The copy from when Home was everyone's posts isn't Home any more.
+      if (followingOnly) forgetSnapshot(copyName(`${me()}:foryou`));
     } catch (err) {
       console.error(err);
       if (quiet) toast({ tone: "error", title: "Couldn't refresh", body: "Check your connection and try again." });
@@ -201,11 +207,7 @@ export default function HomeFeed({ mode }) {
 
   return (
     <>
-      <HomeHeader section={mode}>
-        <div className="mx-auto w-full max-w-[520px]">
-          <FeedTabs mode={mode} guest={guest} />
-        </div>
-      </HomeHeader>
+      <HomeHeader section="foryou" />
 
       {!guest && (
         <div ref={panelRef} aria-hidden="true" style={{ transform: "translateX(100%)" }}
@@ -225,13 +227,12 @@ export default function HomeFeed({ mode }) {
               <Spinner size={14} /> Checking for new posts
             </p>
           )}
-          {mode === "foryou" && !guest && (
+          {!guest && (
             <>
               <StoryRail />
               <PhotoNudge dismissible className="mx-4 mt-3" />
             </>
           )}
-          {mode !== "foryou" && !guest && <StoryRail bare />}
 
           {error && <ErrorState title="Couldn't load your feed" onRetry={load} />}
 
@@ -259,12 +260,12 @@ export default function HomeFeed({ mode }) {
                       onChanged={(id, changes) => setPosts((prev) => prev.map((x) => (x.id === id ? { ...x, ...changes } : x)))} />
                   )}
                   {/* Breaks in the scroll so Home is about places and people, not just a timeline. */}
-                  {i === 3 && mode === "foryou" && <CirclesToJoin />}
+                  {i === 3 && <CirclesToJoin />}
                   {/* One ad after the 6th post, then every 10, taking turns. */}
                   {i % 10 === 5 && (ads.length > 0
                     ? <AdCard ad={ads[Math.floor(i / 10) % ads.length]} />
                     : googleAds && <GoogleAdCard />)}
-                  {i === 8 && mode === "foryou" && !guest && (
+                  {i === 8 && !guest && (
                     <SuggestedPeople title="People you may know" className="py-4 md:rounded-card md:border md:border-line md:bg-surface" />
                   )}
                 </Fragment>
