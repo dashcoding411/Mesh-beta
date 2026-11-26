@@ -31,6 +31,7 @@ import SuspensionBanner from "./components/SuspensionBanner";
 import OfflineBanner from "./components/OfflineBanner";
 import UpdateBanner from "./components/UpdateBanner";
 import NotificationBanner from "./components/NotificationBanner";
+import UploadStatus from "./components/UploadStatus";
 import Shortcuts from "./components/Shortcuts";
 import { ExternalLinkDialog } from "./components/ui/ExternalLink";
 import StoryOpener from "./components/StoryOpener";
@@ -656,6 +657,7 @@ export default function App() {
             }} />
         )}
 
+        {signedIn && <UploadStatus />}
         {joinReason && <JoinDialog reason={joinReason} onClose={() => setJoinReason(null)} />}
         {verifyReason && <Suspense fallback={null}><VerifyContact reason={verifyReason} onClose={() => setVerifyReason(null)} /></Suspense>}
         {signedIn && (

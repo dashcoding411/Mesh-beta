@@ -176,6 +176,21 @@ phone's own camera (`capture`): a full-quality photo or video with the
 phone's processing, rather than a frame from a live feed. There are no
 face or skin-smoothing filters, by design.
 
+For a Flick, the media step (`composer/VideoStudio.jsx`) is a player with
+its own controls (play, sound, scrubbing; the browser's are hidden) on a
+blurred copy of the video, and a strip of ten frames made on the device
+(`filmstrip` in `lib/videoFile.js`). Dragging along the strip chooses the
+cover, the frame saved as `posterUrl`; for a long Flick it also places the
+30-second trailer, which loops while it's chosen. A video over the upload
+limit (`MAX_VIDEO_BYTES`: the media Worker's 100 MB) is turned down when
+it's picked, not after it's uploaded. Posting a Flick doesn't wait: the
+composer closes, and the video, its cover and the post go up in the
+background (`lib/uploadJobs.js`), shown on a card with progress and time
+left (`UploadStatus.jsx`, under the header on a phone, bottom left on a
+computer). The card links to the Flick when it's live; if it fails, trying
+again starts from what's already uploaded, and cancelling stops the upload
+and removes what went up. Closing the tab mid-upload asks first.
+
 Developed roll photos can be posted without saving them first: Pick photos
 to post on the roll (numbered in the order tapped, up to 10), or From a
 roll in the composer (`rolls/RollPicker.jsx`). Picking someone else's shot
@@ -716,9 +731,9 @@ Up next (same creator, then shared topics, then newest, leaving out hidden
 posts, muted authors and, if the viewer hides them, AI posts). Autoplay is off
 unless the viewer turns it on, per device.
 
-Videos carry a poster frame captured when posting (`posterUrl`, Cloud Storage
-only), since phones show no frame for an unplayed video. Older videos fall back
-to a frame from the file.
+Videos carry a poster frame chosen when posting (`posterUrl`, the cover from
+the composer's frame strip), since phones show no frame for an unplayed video.
+Older videos fall back to a frame from the file.
 
 ## Moderation (`lib/moderation.js`)
 

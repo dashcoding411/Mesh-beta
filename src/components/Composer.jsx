@@ -1,16 +1,17 @@
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Clapperboard, Image, Type, Globe, Lock, ImagePlus, FileVideo, X, WandSparkles, Info, ChartBar, Tags, ChevronLeft, ChevronRight, MapPin, Camera as CameraIcon, Accessibility, Aperture } from "lucide-react";
+import { Clapperboard, Image, Type, Globe, Lock, ImagePlus, Upload, X, WandSparkles, Info, ChartBar, Tags, ChevronLeft, ChevronRight, MapPin, Camera as CameraIcon, Accessibility, Aperture } from "lucide-react";
 import { LIMITS, validateText, validateMediaFile } from "../lib/validate";
 import { checkContent, markPosted } from "../lib/moderation";
 import {
   uploadMedia, uploadPhotos, createPost, StorageUnavailableError, videoUploadsAvailable, screenPost, MAX_SLIDES,
-  circlePostVisibility, STRAND_MAX, LONG_VIDEO_SECONDS, TRAILER_SECONDS, deleteCloudMedia, deleteInline,
+  circlePostVisibility, STRAND_MAX, LONG_VIDEO_SECONDS, MAX_VIDEO_BYTES, deleteCloudMedia, deleteInline,
 } from "../lib/db";
-import { formatDuration, spokenDuration, relativeTime } from "../lib/format";
+import { formatDuration, relativeTime } from "../lib/format";
 import { suggestTopics, MAX_POST_TOPICS, interestById } from "../lib/interests";
 import { gifsEnabled } from "../lib/gifs";
-import { readDuration, uploadPoster } from "../lib/videoFile";
+import { captureFrame, readVideoInfo, uploadPoster } from "../lib/videoFile";
+import { startUpload } from "../lib/uploadJobs";
 import { readDraft, useDraft } from "../lib/drafts";
 import { cameraSupported } from "../lib/cameras";
 import { checkFile, warmUp, UNSAFE_PHOTO, UNSAFE_VIDEO, AI_GENERATED } from "../lib/imageCheck";
@@ -31,6 +32,7 @@ import { bakePhoto, frameRatio } from "../lib/framing";
 import { filterById } from "../lib/storyCanvas";
 import { useFocusTrap } from "../lib/useFocusTrap";
 import PhotoStudio from "./composer/PhotoStudio";
+import VideoStudio from "./composer/VideoStudio";
 import { InlineMessage } from "./ui/States";
 import { useToast } from "./ui/toast-context";
 
@@ -97,6 +99,11 @@ export default function Composer({ onClose, onPosted, groupId, group, membership
   const [showAlt, setShowAlt] = useState(false);
   const [duration, setDuration] = useState(0);
   const [trailerStart, setTrailerStart] = useState(0);
+  // A Flick's picture size, the time of the frame chosen as its cover, and
+  // that frame (for the details step and the upload card).
+  const [videoInfo, setVideoInfo] = useState({ width: 0, height: 0 });
+  const [coverTime, setCoverTime] = useState(0);
+  const [coverShot, setCoverShot] = useState(null);
   const [errors, setErrors] = useState({});
   const [progress, setProgress] = useState(null);
   // Borderline/quoted content requires a second submit; any edit resets it.
@@ -122,7 +129,7 @@ export default function Composer({ onClose, onPosted, groupId, group, membership
 
   useEffect(() => { videoUploadsAvailable().then(setMediaReady).catch(() => setMediaReady(false)); }, []);
   useEffect(() => {
-    if (initialKind === "video" && initialFiles?.[0]) readDuration(initialFiles[0]).then(setDuration);
+    if (initialKind === "video" && initialFiles?.[0]) readVideoInfo(initialFiles[0]).then(applyVideoInfo);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -157,9 +164,13 @@ export default function Composer({ onClose, onPosted, groupId, group, membership
     onClose();
   };
   useEffect(() => { lastKind = kind; }, [kind]);
+  // Each step starts at the top.
+  useEffect(() => { document.getElementById("composer-form")?.parentElement?.scrollTo?.({ top: 0 }); }, [step]);
 
   const preview = useMemo(() => (file ? URL.createObjectURL(file) : ""), [file]);
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
+  const coverUrl = useMemo(() => (coverShot ? URL.createObjectURL(coverShot) : ""), [coverShot]);
+  useEffect(() => () => { if (coverUrl) URL.revokeObjectURL(coverUrl); }, [coverUrl]);
 
   const switchKind = (k) => {
     if (busy) return;
@@ -167,7 +178,7 @@ export default function Composer({ onClose, onPosted, groupId, group, membership
     setStep("media");
     setErrors({});
     // Switching media type keeps text but drops files.
-    if (KINDS.find((x) => x.id === k).media !== spec.media) { setFile(null); setDuration(0); clearPhotos(); }
+    if (KINDS.find((x) => x.id === k).media !== spec.media) { dropVideo(); clearPhotos(); }
   };
 
   const addPhotos = (list) => {
@@ -248,14 +259,25 @@ export default function Composer({ onClose, onPosted, groupId, group, membership
   useEffect(() => () => photosRef.current.forEach((p) => URL.revokeObjectURL(p.url)), []);
   const clearPhotos = () => { photos.forEach((p) => URL.revokeObjectURL(p.url)); setPhotos([]); setActivePhoto(0); };
 
+  // A Flick's length and shape, and a first cover a second in (past any fade
+  // from black).
+  function applyVideoInfo(info) {
+    setDuration(info.duration);
+    setVideoInfo({ width: info.width, height: info.height });
+    setCoverTime(Math.min(1, info.duration / 2));
+  }
+  const dropVideo = () => { setFile(null); setDuration(0); setCoverShot(null); setVideoInfo({ width: 0, height: 0 }); };
+
   const choose = async (f) => {
     if (!f) return;
     const v = validateMediaFile(f, spec.media);
     if (v.error) return setErrors({ file: v.error });
+    if (f.size > MAX_VIDEO_BYTES) return setErrors({ file: `Videos can be up to ${Math.round(MAX_VIDEO_BYTES / 1048576)} MB for now. Try a shorter clip.` });
     setErrors({});
     setFile(f);
     setTrailerStart(0);
-    setDuration(spec.media === "video" ? await readDuration(f) : 0);
+    setCoverShot(null);
+    applyVideoInfo(await readVideoInfo(f));
     setChecking((n) => n + 1);
     aiMarker(f)
       .then(async (mark) => (mark === "generated" ? "ai" : checkFile(f)))
@@ -309,6 +331,7 @@ export default function Composer({ onClose, onPosted, groupId, group, membership
     }
     const fingerprint = `${title}|${text}|${alt}|${poll?.options.join("|") || ""}`;
     if (modNote && warned !== fingerprint) { setWarned(fingerprint); setNote(modNote); return; }
+    if (spec.media === "video") return postFlick(clean, sensitive);
     // Photos uploaded for a post that then isn't saved are removed again.
     let uploaded = [];
     try {
@@ -376,6 +399,80 @@ export default function Composer({ onClose, onPosted, groupId, group, membership
     }
   };
 
+  // Flicks upload in the background, the way TikTok and Instagram do it:
+  // the composer closes straight away and a card shows the progress, then
+  // links to the Flick (components/UploadStatus.jsx). What's uploaded is
+  // kept between tries, and removed if the post is cancelled.
+  const postFlick = (clean, sensitive) => {
+    const video = file;
+    const longFlick = long;
+    const coverAt = coverTime;
+    const fields = {
+      kind: longFlick ? "video" : "short",
+      text: clean,
+      title: longFlick ? title.trim() : "",
+      alt: "",
+      mediaType: video.type,
+      media: null,
+      location,
+      duration,
+      trailerStart: longFlick ? trailerStart : 0,
+      aiGenerated: ai || aiFound,
+      topics: shownTopics,
+      sensitive,
+      graphic,
+      poll: null,
+      gif: null,
+      groupId,
+      visibility: groupId ? circlePostVisibility(group, membership, { text: `${title}\n${clean}`, profile }) : minor ? "followers" : visibility,
+      circleTopic: groupId ? circleTopic : "",
+    };
+    let media = null;
+    let posterUrl = null;
+    const stopIfCancelled = (signal) => { if (signal.aborted) throw new DOMException("Upload cancelled", "AbortError"); };
+    startUpload({
+      label: longFlick ? "long Flick" : "Flick",
+      cover: coverShot,
+      run: async (progress, signal) => {
+        try {
+          if (!media) media = await uploadMedia(video, (p) => progress(Math.round(p * 0.9)), "uploads", { signal });
+          stopIfCancelled(signal);
+          progress(92);
+          if (posterUrl === null) posterUrl = await uploadPoster(video, coverAt, { signal });
+          stopIfCancelled(signal);
+          progress(97);
+          const post = await createPost({ ...fields, mediaUrl: media.url, mediaPath: media.path, posterUrl });
+          markPosted("post", clean);
+          return post;
+        } catch (err) {
+          if (err?.name === "AbortError") throw err;
+          console.error(err);
+          throw new Error(err instanceof StorageUnavailableError || err?.name === "UnsafeImageError" || err?.name === "UploadError" || /very quickly/.test(err?.message || "")
+            ? err.message
+            : err?.code === "permission-denied"
+              ? "The server turned it down. Try again in a moment."
+              : "Check your connection and try again.");
+        }
+      },
+      cleanup: () => {
+        if (media) deleteCloudMedia(media.url).catch(() => {});
+        if (posterUrl) deleteCloudMedia(posterUrl).catch(() => {});
+      },
+    });
+    finishDraft();
+    onClose();
+  };
+
+  // Next: the details. A Flick's cover frame comes along, to show beside them.
+  const toDetails = () => {
+    setErrors({});
+    setStep("details");
+    if (spec.media === "video" && file) {
+      const at = coverTime;
+      captureFrame(file, at, 540).then((blob) => { if (blob) setCoverShot(blob); });
+    }
+  };
+
   // Video requires Cloud Storage; photos fall back to inline storage.
   const mediaBlocked = spec.media === "video" && mediaReady === false;
   const heading = group ? `Post to ${group.name}` : "Create";
@@ -407,7 +504,7 @@ export default function Composer({ onClose, onPosted, groupId, group, membership
               <span className="min-w-0 flex-1 text-caption text-fg-subtle">
                 {!picked ? "Step 1 of 2" : spec.media === "image" ? `${photos.length} ${photos.length === 1 ? "photo" : "photos"}. Next: caption and who sees it.` : "Next: caption and who sees it."}
               </span>
-              <Button variant="primary" iconRight={ChevronRight} disabled={!picked || checking > 0} onClick={() => { setErrors({}); setStep("details"); }}>
+              <Button variant="primary" iconRight={ChevronRight} disabled={!picked || checking > 0} onClick={toDetails}>
                 Next
               </Button>
             </div>
@@ -470,7 +567,33 @@ export default function Composer({ onClose, onPosted, groupId, group, membership
 
         {onMedia && (
           <div>
-            {!picked ? (
+            {!picked && spec.media === "video" ? (
+              <div
+                onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={(e) => { e.preventDefault(); setDragging(false); choose(e.dataTransfer.files[0]); }}
+                className={`flex flex-col items-center rounded-card border-2 border-dashed px-5 py-9 text-center transition-colors ${
+                  dragging ? "border-accent-text bg-accent-soft" : errors.file ? "border-danger-text" : "border-field"
+                }`}>
+                <span className="flex h-16 w-16 items-center justify-center rounded-full bg-accent-soft text-accent-text">
+                  <Clapperboard size={28} aria-hidden="true" />
+                </span>
+                <p className="mt-4 text-title-3">Post a Flick</p>
+                <p className="mt-1 max-w-xs text-callout text-fg-muted">
+                  Pick a video from your library, or drag one here. Over {LONG_VIDEO_SECONDS / 60} minutes, it becomes a long Flick with a title and a trailer.
+                </p>
+                <div className="mt-5 flex w-full max-w-sm flex-col gap-2 whitespace-nowrap sm:flex-row">
+                  {openCamera && <Button variant="primary" icon={CameraIcon} className="flex-1" onClick={openCamera}>Record</Button>}
+                  <Button id="composer-file" variant={openCamera ? "secondary" : "primary"} icon={Upload} className="flex-1"
+                    onClick={() => fileInput.current?.click()} aria-describedby={errors.file ? `${fileId}-err` : undefined}>
+                    Select video
+                  </Button>
+                </div>
+                <p className="mt-4 text-caption text-fg-subtle">MP4 or MOV, up to {Math.round(MAX_VIDEO_BYTES / 1048576)} MB. Upright videos fill the screen.</p>
+                <input ref={fileInput} type="file" accept="video/*" className="hidden" tabIndex={-1} aria-hidden="true"
+                  onChange={(e) => { choose(e.target.files[0]); e.target.value = ""; }} />
+              </div>
+            ) : !picked ? (
               <div
                 onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
                 onDragLeave={() => setDragging(false)}
@@ -478,19 +601,19 @@ export default function Composer({ onClose, onPosted, groupId, group, membership
                 className={`rounded-card border-2 border-dashed p-3 transition-colors ${
                   dragging ? "border-accent-text bg-accent-soft" : errors.file ? "border-danger-text" : "border-field"
                 }`}>
-                <div className={`grid gap-2 ${spec.media === "image" && !groupId ? "grid-cols-3" : "grid-cols-2"}`}>
+                <div className={`grid gap-2 ${!groupId ? "grid-cols-3" : "grid-cols-2"}`}>
                   {openCamera && (
-                    <SourceTile icon={CameraIcon} label={spec.media === "image" ? "Camera" : "Record"} primary onClick={openCamera} />
+                    <SourceTile icon={CameraIcon} label="Camera" primary onClick={openCamera} />
                   )}
-                  <SourceTile id="composer-file" icon={spec.media === "image" ? ImagePlus : FileVideo} label="Library"
+                  <SourceTile id="composer-file" icon={ImagePlus} label="Library"
                     onClick={() => fileInput.current?.click()} describedBy={errors.file ? `${fileId}-err` : undefined} />
-                  {spec.media === "image" && !groupId && (
+                  {!groupId && (
                     <SourceTile icon={Aperture} label="From a roll" onClick={() => setRollPicker(true)} />
                   )}
                 </div>
-                <input ref={fileInput} type="file" accept={spec.media === "image" ? "image/*" : "video/*"} className="hidden"
-                  multiple={spec.media === "image"} tabIndex={-1} aria-hidden="true"
-                  onChange={(e) => { if (spec.media === "image") addPhotos(e.target.files); else choose(e.target.files[0]); e.target.value = ""; }} />
+                <input ref={fileInput} type="file" accept="image/*" className="hidden"
+                  multiple tabIndex={-1} aria-hidden="true"
+                  onChange={(e) => { addPhotos(e.target.files); e.target.value = ""; }} />
               </div>
             ) : spec.media === "image" ? (
               <PhotoStudio photos={photos} active={Math.min(activePhoto, photos.length - 1)} onActive={setActivePhoto} busy={busy}
@@ -499,28 +622,18 @@ export default function Composer({ onClose, onPosted, groupId, group, membership
                 onRemove={removePhoto} onMove={movePhoto} onReorder={reorderPhoto} onAdd={addPhotos} onCamera={openCamera}
                 onRoll={groupId ? null : () => setRollPicker(true)} onEdit={setEditing} />
             ) : (
-              <div className="relative overflow-hidden rounded-card border border-line bg-black">
-                <video src={preview} controls playsInline className="max-h-80 w-full" aria-label="The video you picked" />
-                {!busy && (
-                  <IconButton icon={X} label="Remove video" tone="overlay"
-                    className="absolute right-2 top-2" onClick={() => { setFile(null); setDuration(0); }} />
-                )}
-                {duration > 0 && (
-                  <span className="absolute left-2 top-2 rounded-full bg-black/65 px-2.5 py-1 text-label font-semibold text-white">
-                    {long ? `Long Flick · ${formatDuration(duration)}` : `Flick · ${formatDuration(duration)}`}
-                  </span>
-                )}
-              </div>
+              <>
+                <VideoStudio file={file} src={preview} duration={duration} info={videoInfo} long={long} busy={busy}
+                  cover={coverTime} onCover={setCoverTime} trailer={trailerStart} onTrailer={setTrailerStart}
+                  onReplace={() => fileInput.current?.click()} onRemove={dropVideo} />
+                <input ref={fileInput} type="file" accept="video/*" className="hidden" tabIndex={-1} aria-hidden="true"
+                  onChange={(e) => { choose(e.target.files[0]); e.target.value = ""; }} />
+              </>
             )}
             <div aria-live="polite" className="mt-1.5">
               {checking > 0 && <p className="text-caption text-fg-subtle">Checking {spec.media === "video" ? "the video" : checking > 1 ? "photos" : "the photo"}…</p>}
               <InlineMessage id={`${fileId}-err`}>{errors.file}</InlineMessage>
             </div>
-            {long && file && (
-              <div className="mt-5">
-                <TrailerPicker src={preview} duration={duration} value={trailerStart} onChange={setTrailerStart} />
-              </div>
-            )}
           </div>
         )}
 
@@ -531,6 +644,10 @@ export default function Composer({ onClose, onPosted, groupId, group, membership
                 <img src={cover.url} alt="" style={{ objectPosition: `${cover.x}% ${cover.y}%`, filter: filterById(cover.filter).css || undefined }}
                   className="h-full w-full object-cover" />
               </span>
+            ) : coverUrl ? (
+              <span className={`relative shrink-0 overflow-hidden rounded-control bg-black ${videoInfo.width > videoInfo.height ? "h-[52px] w-[92px]" : "h-[92px] w-[52px]"}`}>
+                <img src={coverUrl} alt="The cover you chose" className="h-full w-full object-cover" />
+              </span>
             ) : (
               <span className="flex h-16 w-[52px] shrink-0 items-center justify-center rounded-control bg-black text-white"><Clapperboard size={22} aria-hidden="true" /></span>
             )}
@@ -539,10 +656,10 @@ export default function Composer({ onClose, onPosted, groupId, group, membership
                 {spec.media === "image" ? `${photos.length} ${photos.length === 1 ? "photo" : "photos"}` : long ? "Long Flick" : "Flick"}
               </span>
               <span className="block text-caption text-fg-subtle">
-                {spec.media === "image" ? `${shape === "original" ? "Original shape" : shape === "square" ? "Square" : "Portrait"}${photos.length > 1 ? ", swiped in order" : ""}` : formatDuration(duration)}
+                {spec.media === "image" ? `${shape === "original" ? "Original shape" : shape === "square" ? "Square" : "Portrait"}${photos.length > 1 ? ", swiped in order" : ""}` : `${formatDuration(duration)} · cover from ${formatDuration(coverTime)}`}
               </span>
             </span>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setStep("media")}>Change</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setStep("media")}>{spec.media === "video" ? "Edit" : "Change"}</Button>
           </div>
         )}
 
@@ -757,42 +874,6 @@ function Visibility({ value, onChange, locked }) {
           </button>
         );
       })}
-    </div>
-  );
-}
-
-// Trailer window picker; the preview loops the selected window.
-function TrailerPicker({ src, duration, value, onChange }) {
-  const ref = useRef(null);
-  const max = Math.max(0, Math.floor(duration - TRAILER_SECONDS));
-  const id = useId();
-
-  useEffect(() => {
-    const el = ref.current;
-    if (el) el.currentTime = value;
-  }, [value]);
-
-  const onTime = () => {
-    const el = ref.current;
-    if (el && el.currentTime >= value + TRAILER_SECONDS) el.currentTime = value;
-  };
-
-  return (
-    <div className="rounded-card border border-line bg-surface p-4">
-      <p className="text-callout font-semibold">Trailer</p>
-      <p className="mt-0.5 text-caption text-fg-subtle">
-        These {TRAILER_SECONDS} seconds play in Flicks. Tapping through opens all {spokenDuration(duration)}.
-      </p>
-      <video ref={ref} src={src} muted playsInline autoPlay onTimeUpdate={onTime} aria-label="Trailer preview"
-        className="mt-3 aspect-video w-full rounded-control bg-black object-contain" />
-      <label htmlFor={id} className="mt-3 flex items-center justify-between text-callout">
-        <span>Starts at</span>
-        <span className="tabular font-semibold">{formatDuration(value)} – {formatDuration(Math.min(duration, value + TRAILER_SECONDS))}</span>
-      </label>
-      <input id={id} type="range" min={0} max={max} step={1} value={value} disabled={max === 0}
-        onChange={(e) => onChange(Number(e.target.value))}
-        aria-valuetext={`Trailer starts at ${formatDuration(value)}`}
-        className="mt-2 h-11 w-full cursor-pointer accent-violet-500" />
     </div>
   );
 }

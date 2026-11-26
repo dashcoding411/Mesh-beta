@@ -4,6 +4,7 @@
 import { auth, loadStorage } from "../../firebase";
 import { imageSize, preparePhoto, storeInlineImage, storeInlineImages } from "../media";
 import { assertSafe } from "../imageCheck";
+import { LIMITS } from "../validate";
 import { me } from "./core.js";
 
 // No Storage bucket (Spark plan).
@@ -22,6 +23,8 @@ let storageCheck = null;
 const MEDIA_API = (import.meta.env.VITE_MEDIA_API || "").replace(/\/$/, "");
 // Matches the Worker's 100 MB request limit.
 export const MAX_CLOUD_BYTES = 100 * 1024 * 1024;
+/** The biggest video that can be posted: the Worker's limit where videos go there. */
+export const MAX_VIDEO_BYTES = MEDIA_API ? MAX_CLOUD_BYTES : LIMITS.videoBytes;
 
 /** True for a file on the Cloudflare media Worker. */
 export const isCloudMedia = (url) => !!MEDIA_API && typeof url === "string"
@@ -64,11 +67,12 @@ function isBucketMissing(err) {
 }
 
 // Every image and video is checked on the device first (lib/imageCheck.js).
-export async function uploadMedia(file, onProgress, folder = "uploads") {
+/** `signal` (an AbortSignal) stops a video's upload part-way. */
+export async function uploadMedia(file, onProgress, folder = "uploads", { signal } = {}) {
   await assertSafe(file);
   const storage = await storageAvailable();
   if (!storage && MEDIA_API && (file.type.startsWith("video/") || folder === "posters")) {
-    return uploadToCloud(file, onProgress);
+    return uploadToCloud(file, onProgress, "", signal);
   }
   // A story photo comes from the story editor's canvas, already sized and clean.
   if (!storage && MEDIA_API && folder === "stories" && file.type.startsWith("image/")) {
@@ -82,7 +86,7 @@ export async function uploadMedia(file, onProgress, folder = "uploads") {
     onProgress?.(100);
     return stored;
   }
-  return uploadToStorage(file, onProgress, folder);
+  return uploadToStorage(file, onProgress, folder, signal);
 }
 
 /**
@@ -138,11 +142,13 @@ async function uploadPhoto(file, onProgress, { asIs = false } = {}) {
   return { ...stored, ...size };
 }
 
-function uploadToCloud(file, onProgress, kind = "") {
+function uploadToCloud(file, onProgress, kind = "", signal) {
   if (file.size > MAX_CLOUD_BYTES) return Promise.reject(new UploadError("Videos can be up to 100 MB for now. Try a shorter clip."));
   return auth.currentUser?.getIdToken().then((token) => new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new DOMException("Upload cancelled", "AbortError"));
     // XHR rather than fetch, for upload progress.
     const xhr = new XMLHttpRequest();
+    signal?.addEventListener("abort", () => { xhr.abort(); reject(new DOMException("Upload cancelled", "AbortError")); }, { once: true });
     xhr.open("PUT", `${MEDIA_API}/upload${kind ? `?kind=${kind}` : ""}`);
     xhr.setRequestHeader("Authorization", `Bearer ${token}`);
     xhr.setRequestHeader("Content-Type", file.type);
@@ -176,12 +182,13 @@ export async function deleteCloudMedia(url) {
   await fetch(url, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
 }
 
-async function uploadToStorage(file, onProgress, folder) {
+async function uploadToStorage(file, onProgress, folder, signal) {
   const { getDownloadURL, ref, storage, uploadBytesResumable } = await loadStorage();
   const uid = me();
   const safeName = file.name.replace(/[^\w.-]/g, "_").slice(-80);
   const path = `${folder}/${uid}/${Date.now()}-${safeName}`;
   const task = uploadBytesResumable(ref(storage, path), file, { contentType: file.type });
+  signal?.addEventListener("abort", () => task.cancel(), { once: true });
   return new Promise((resolve, reject) => {
     task.on(
       "state_changed",
