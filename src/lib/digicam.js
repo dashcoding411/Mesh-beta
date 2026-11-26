@@ -3,8 +3,19 @@
 // a xenon pop-up flash: more contrast, a lower black floor, punchy primaries
 // and little warming. With it off it's warm 35mm film: a lifted black floor,
 // soft highlight roll-off and gentle amber. Both undo what a phone's
-// processing adds, and stay restrained so the photo survives:
-// - a tiny blur (about 0.7 px) takes off the phone's edge sharpening;
+// processing adds, and stay restrained so the photo survives. First, so the
+// look lands the same whatever the light:
+// - the frame is evened out (evenOut): its darkest and brightest parts set
+//   near black and white within limits, a dim photo's middle lifted (not
+//   with the flash, whose dark backgrounds are the point), and most of a
+//   colour cast taken out (lamp orange, party-light purple);
+// - the phone's coloured speckle in a dim photo is cleaned off (quietColour);
+// - and it's always developed at full size: a smaller frame (zoomed in, or a
+//   camera that sends less) is enlarged smoothly and sharpened back, so the
+//   grain sits on a clean, full-size picture rather than a small, soft one.
+// Then the look:
+// - a tiny blur (about 0.7 px) takes off the phone's edge sharpening, on
+//   frames that weren't enlarged;
 // - a tone curve lifts the black floor while keeping deep shadows dense, adds
 //   a little punch in the upper mid-tones, and rolls the top off to a soft
 //   white instead of clipping;
@@ -25,6 +36,7 @@
 // Baked into the JPEG at capture, so it looks the same wherever it's shared.
 
 import { stampLayout, stampText } from "./stamp";
+import { backgroundTurn } from "./flashSync";
 
 export const OUTPUT_LONG_SIDE = 2048;
 export const JPEG_QUALITY = 0.92;
@@ -157,14 +169,14 @@ function filmColour(c, look) {
  * lights the middle with fall-off to the corners). The grain is seeded, so
  * the same photo develops the same way.
  */
-export function gradePixels(px, soft, width, height, { flash = true, seed = 1, blur = null } = {}) {
+export function gradePixels(px, soft, width, height, { flash = true, seed = 1, blur = null, soften = 0.7, edges = 0.85 } = {}) {
   const look = lookFor(flash);
   const { r: R, g: G, b: B } = digicamCurves({ flash });
   const rand = rng(seed);
   const cx = width / 2;
   const cy = height / 2;
   const maxD = Math.hypot(cx, cy);
-  const SOFTEN = 0.7;
+  const SOFTEN = soften;
   // Grain in soft clumps of two sizes: random fields (near-Gaussian),
   // sampled smoothly, plus a little fine texture on top.
   const clumps = (size) => {
@@ -200,7 +212,7 @@ export function gradePixels(px, soft, width, height, { flash = true, seed = 1, b
       // The lens: sharp in the middle, going soft toward the edges and most
       // in the corners.
       if (blur && d > 0.4) {
-        const e = ((d - 0.4) / 0.6) ** 2 * 0.85;
+        const e = ((d - 0.4) / 0.6) ** 2 * edges;
         r0 += e * (blur[i] - r0);
         g0 += e * (blur[i + 1] - g0);
         b0 += e * (blur[i + 2] - b0);
@@ -230,6 +242,172 @@ export function gradePixels(px, soft, width, height, { flash = true, seed = 1, b
       px[i + 1] = g + n - (sa + sb) * 0.5;
       px[i + 2] = b + n + sb;
     }
+  }
+  return px;
+}
+
+const luma = (r, g, b) => 0.299 * r + 0.587 * g + 0.114 * b;
+
+/**
+ * What a frame needs before the look goes on, from a sample of its pixels
+ * (every `step`th each way): where its darkest and brightest parts sit (the
+ * 0.5% and 99.5% points of brightness), its middle brightness, the average
+ * colour of its mid-tones (its colour cast; null if too few), and how noisy
+ * it is (an estimate of the noise's spread, from each pixel against its
+ * neighbours).
+ */
+export function frameStats(px, width, height, step = 4) {
+  const hist = new Uint32Array(256);
+  const diffs = new Uint32Array(256);
+  let n = 0;
+  let mid = 0;
+  let sr = 0;
+  let sg = 0;
+  let sb = 0;
+  const row = width * 4;
+  for (let y = 1; y < height - 1; y += step) {
+    for (let x = 1; x < width - 1; x += step) {
+      const i = (y * width + x) * 4;
+      const r = px[i];
+      const g = px[i + 1];
+      const b = px[i + 2];
+      const l = luma(r, g, b);
+      hist[l | 0]++;
+      n++;
+      // The cast comes from mid-tones that aren't strongly coloured.
+      if (l >= 30 && l <= 225 && Math.max(r, g, b) - Math.min(r, g, b) < 100) { sr += r; sg += g; sb += b; mid++; }
+      const around = (luma(px[i - 4], px[i - 3], px[i - 2]) + luma(px[i + 4], px[i + 5], px[i + 6])
+        + luma(px[i - row], px[i - row + 1], px[i - row + 2]) + luma(px[i + row], px[i + row + 1], px[i + row + 2])) / 4;
+      diffs[Math.min(255, Math.round(Math.abs(l - around)))]++;
+    }
+  }
+  const point = (counts, total, p) => {
+    let seen = 0;
+    for (let v = 0; v < 256; v++) { seen += counts[v]; if (seen >= total * p) return v; }
+    return 255;
+  };
+  return {
+    black: point(hist, n, 0.005),
+    white: point(hist, n, 0.995),
+    median: point(hist, n, 0.5),
+    cast: mid >= Math.max(20, n * 0.05) ? [sr / mid, sg / mid, sb / mid] : null,
+    // Gaussian noise of spread s gives a median difference of about 0.75s.
+    noise: point(diffs, n, 0.5) / 0.75,
+  };
+}
+
+/**
+ * Per-channel tables (256 in, 256 out) that even a frame out before the
+ * look goes on, from frameStats. Each part only acts on a frame that needs
+ * it, so a well-exposed photo goes through as it was and keeps its own
+ * light (a warm shop window, a cool glass):
+ * - a strong colour cast is pulled back to a mild one, along the warm-cool
+ *   line (lamps) more than the green-magenta one (party lights, or a field
+ *   of grass that isn't a cast at all); a mild cast is left alone;
+ * - a hazy frame's blacks are deepened, and a dim one's brightest parts
+ *   brought up toward white, within limits, so it isn't stretched into
+ *   noise; nothing is ever darkened;
+ * - a clearly underexposed photo's middle is lifted a little, but not with
+ *   the flash, whose dark backgrounds are the point, and not so far that a
+ *   night out stops looking like night.
+ * Returns { luts: [r, g, b], gain, gamma, wb }.
+ */
+export function evenOut(stats, { flash = false } = {}) {
+  // Hazy (smoke, a fogged lens): no true black anywhere.
+  const black = stats.black > 24 ? Math.min(stats.black, 48) * 0.6 : 0;
+  const white = Math.max(stats.white, flash ? 150 : 120);
+  const gain = Math.max(1, Math.min(flash ? 1.8 : 2.4, 245 / Math.max(1, white - black)));
+  const middle = clamp01(((stats.median - black) * gain) / 255);
+  const target = 0.3;
+  const gamma = flash || middle >= 0.22 || middle <= 0.01 ? 1 : Math.max(0.75, Math.log(target) / Math.log(middle));
+  let wb = [1, 1, 1];
+  if (stats.cast) {
+    const mean = stats.cast;
+    const y = (mean[0] + mean[1] + mean[2]) / 3;
+    const d = mean.map((v) => v - y);
+    const s2 = Math.SQRT2;
+    const s6 = Math.sqrt(6);
+    // The cast as warm-cool and green-magenta parts. Up to MILD of each is
+    // the light's own character and stays; beyond it, most is taken out.
+    const MILD = 18;
+    const pull = (v, k) => (Math.abs(v) <= MILD ? v : Math.sign(v) * (MILD + (Math.abs(v) - MILD) * (1 - k)));
+    const warmth = pull((d[0] - d[2]) / s2, flash ? 0.5 : 0.65);
+    const green = pull((-d[0] + 2 * d[1] - d[2]) / s6, flash ? 0.3 : 0.4);
+    const want = [y + warmth / s2 - green / s6, y + (2 * green) / s6, y - warmth / s2 - green / s6];
+    wb = want.map((v, c) => Math.min(1.4, Math.max(0.72, v / Math.max(1, mean[c]))));
+  }
+  const luts = wb.map((k) => {
+    const lut = new Uint8ClampedArray(256);
+    for (let v = 0; v < 256; v++) lut[v] = Math.round(255 * clamp01(((v * k - black) * gain) / 255) ** gamma);
+    return lut;
+  });
+  return { luts, gain, gamma, wb };
+}
+
+/** Puts the tables from evenOut through RGBA pixels, in place. */
+export function applyTables(px, [r, g, b]) {
+  for (let i = 0; i < px.length; i += 4) {
+    px[i] = r[px[i]];
+    px[i + 1] = g[px[i + 1]];
+    px[i + 2] = b[px[i + 2]];
+  }
+  return px;
+}
+
+/**
+ * Takes the phone's colour noise out (the coloured speckle of a dim photo),
+ * in place: each pixel keeps its own brightness, and by `amount` (0 to 1)
+ * takes its colour from `small`, a soft copy of the photo `sw` x `sh` big.
+ * Detail lives in the brightness, so nothing sharp is lost.
+ */
+export function quietColour(px, width, height, small, sw, sh, amount) {
+  if (!(amount > 0)) return px;
+  const kx = sw / width;
+  const ky = sh / height;
+  for (let y = 0; y < height; y++) {
+    const fy = Math.min(sh - 1.001, Math.max(0, (y + 0.5) * ky - 0.5));
+    const y0 = fy | 0;
+    const ty = fy - y0;
+    for (let x = 0; x < width; x++) {
+      const fx = Math.min(sw - 1.001, Math.max(0, (x + 0.5) * kx - 0.5));
+      const x0 = fx | 0;
+      const tx = fx - x0;
+      const a = (y0 * sw + x0) * 4;
+      const b = a + sw * 4;
+      const w00 = (1 - tx) * (1 - ty);
+      const w10 = tx * (1 - ty);
+      const w01 = (1 - tx) * ty;
+      const w11 = tx * ty;
+      const cr = small[a] * w00 + small[a + 4] * w10 + small[b] * w01 + small[b + 4] * w11;
+      const cg = small[a + 1] * w00 + small[a + 5] * w10 + small[b + 1] * w01 + small[b + 5] * w11;
+      const cb = small[a + 2] * w00 + small[a + 6] * w10 + small[b + 2] * w01 + small[b + 6] * w11;
+      const cl = luma(cr, cg, cb);
+      const i = (y * width + x) * 4;
+      const l = luma(px[i], px[i + 1], px[i + 2]);
+      px[i] = l + (px[i] - l) * (1 - amount) + (cr - cl) * amount;
+      px[i + 1] = l + (px[i + 1] - l) * (1 - amount) + (cg - cl) * amount;
+      px[i + 2] = l + (px[i + 2] - l) * (1 - amount) + (cb - cl) * amount;
+    }
+  }
+  return px;
+}
+
+/**
+ * Crispness back for an enlarged photo, in place: brightness only (so colour
+ * edges don't fringe), `amount` of its difference from a blur `radius`
+ * pixels wide. Tiny differences are left alone, so flat areas, and any
+ * noise in them, aren't sharpened.
+ */
+export function sharpen(px, width, height, radius, amount) {
+  const lum = new Float32Array(width * height);
+  for (let i = 0, j = 0; j < lum.length; i += 4, j++) lum[j] = luma(px[i], px[i + 1], px[i + 2]);
+  const soft = boxBlur(lum, width, height, radius);
+  for (let i = 0, j = 0; j < lum.length; i += 4, j++) {
+    const d = (lum[j] - soft[j]) * amount;
+    const k = d * Math.min(1, Math.abs(d) / 3);
+    px[i] += k;
+    px[i + 1] += k;
+    px[i + 2] += k;
   }
   return px;
 }
@@ -461,24 +639,51 @@ function lensBlur(canvas) {
 }
 
 // A breath between the heavy steps, so taps and the viewfinder's controls
-// get a turn while a shot develops.
-const breathe = () => new Promise((resolve) => setTimeout(resolve, 0));
+// get a turn while a shot develops, and a wait while another shot is being
+// timed to its flash (lib/flashSync.js).
+const breathe = () => new Promise((resolve) => setTimeout(resolve, 0)).then(backgroundTurn);
+
+/** A soft copy of a canvas, `1 / factor` its size, as RGBA pixels: { px, w, h }. */
+function softSmall(canvas, factor) {
+  const w = Math.max(2, Math.round(canvas.width / factor));
+  const h = Math.max(2, Math.round(canvas.height / factor));
+  // Halved first, then the rest of the way, so each pixel is a fair average.
+  const half = document.createElement("canvas");
+  half.width = Math.max(2, Math.round(canvas.width / 2));
+  half.height = Math.max(2, Math.round(canvas.height / 2));
+  const hc = half.getContext("2d");
+  hc.imageSmoothingQuality = "high";
+  hc.drawImage(canvas, 0, 0, half.width, half.height);
+  const small = document.createElement("canvas");
+  small.width = w;
+  small.height = h;
+  const sc = small.getContext("2d", { willReadFrequently: true });
+  sc.imageSmoothingQuality = "high";
+  sc.drawImage(half, 0, 0, w, h);
+  const px = sc.getImageData(0, 0, w, h).data;
+  half.width = half.height = small.width = small.height = 0;
+  return { px, w, h };
+}
 
 /**
- * Develops a frame (a <video> or <canvas>, cropped to `crop`) into a
- * Rolls JPEG Blob at up to 2048 px on the long side: the compact's look with
- * the flash on, film's without. Every canvas it makes is emptied once it's
- * done with: Safari only frees canvas memory slowly, and a run of shots
- * could use up what it allows, after which drawing fails.
+ * Develops a frame (a <video> or <canvas>, cropped to `crop`) into a Rolls
+ * JPEG Blob, always 2048 px on the long side: a smaller crop (zoomed in, or
+ * a camera that sends less) is enlarged smoothly and sharpened back, so
+ * every photo is full size with the grain on a clean picture. `flash` is
+ * whether the flash lit it: the compact's look with it, film's without.
+ * Every canvas it makes is emptied once it's done with: Safari only frees
+ * canvas memory slowly, and a run of shots could use up what it allows,
+ * after which drawing fails.
  */
 export async function developFrame(source, crop, { flash = true, mirrored = false, date = new Date() } = {}) {
-  const scale = Math.min(1, OUTPUT_LONG_SIDE / Math.max(crop.w, crop.h));
+  const scale = OUTPUT_LONG_SIDE / Math.max(crop.w, crop.h);
   const width = Math.round(crop.w * scale);
   const height = Math.round(crop.h * scale);
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
   if (mirrored) { ctx.translate(width, 0); ctx.scale(-1, 1); }
   ctx.drawImage(source, crop.x, crop.y, crop.w, crop.h, 0, 0, width, height);
@@ -486,15 +691,33 @@ export async function developFrame(source, crop, { flash = true, mirrored = fals
 
   try {
     const img = ctx.getImageData(0, 0, width, height);
+    const px = img.data;
     await breathe();
-    lensFringe(img.data, width, height, 1);
+    // Evened out first, so the look lands the same whatever the light.
+    const stats = frameStats(px, width, height);
+    const even = evenOut(stats, { flash });
+    applyTables(px, even.luts);
+    await breathe();
+    // The phone's colour speckle off, more the noisier the frame (and the
+    // more it was brightened).
+    ctx.putImageData(img, 0, 0);
+    const small = softSmall(canvas, 4);
+    const noise = stats.noise * even.gain;
+    quietColour(px, width, height, small.px, small.w, small.h, 0.85 * clamp01((noise - 2) / 4));
+    await breathe();
+    // Enlarged frames get their crispness back; full-size ones keep the
+    // phone's own detail, softened a touch below.
+    // Gently: enough to undo the enlarging, never the crunchy digital edge.
+    if (scale > 1.15) sharpen(px, width, height, Math.max(1, Math.round(scale * 0.8)), Math.min(0.7, 0.32 * scale));
+    lensFringe(px, width, height, 1);
     ctx.putImageData(img, 0, 0);
     await breathe();
     const blur = lensBlur(canvas);
     await breathe();
-    const soft = softCopy(img.data, width, height);
+    const soft = softCopy(px, width, height);
     await breathe();
-    gradePixels(img.data, soft, width, height, { flash, seed: date.getTime() % 100000, blur });
+    const soften = scale <= 1.05 ? 0.7 : scale >= 1.3 ? 0 : (0.7 * (1.3 - scale)) / 0.25;
+    gradePixels(px, soft, width, height, { flash, seed: date.getTime() % 100000, blur, soften, edges: scale > 1.15 ? 0.6 : 0.85 });
     ctx.putImageData(img, 0, 0);
     await breathe();
     halation(ctx, canvas, flash ? 0.14 : 0.16);

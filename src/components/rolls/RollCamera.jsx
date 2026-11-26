@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Check, CameraOff, SwitchCamera, Volume2, VolumeX, X, Zap, ZapOff } from "lucide-react";
 import { useCamera } from "../../lib/useCamera";
 import { centreCrop, developFrame } from "../../lib/digicam";
+import { BLACK, backgroundTurn, holdBackground, waitForLight, waitForPicture } from "../../lib/flashSync";
 import { stampText, STAMP_COLOR } from "../../lib/stamp";
 import SevenSeg from "./SevenSeg";
 import { SHOTS_PER_PERSON, developLabel, queueShot } from "../../lib/data/rolls";
@@ -77,6 +78,8 @@ const FACING_KEY = "mesh:camera-facing";
 const FLASH_KEY = "mesh:roll-flash";
 const SOUND_KEY = "mesh:roll-sound";
 const read = (k, fallback) => { try { return localStorage.getItem(k) || fallback; } catch { return fallback; } };
+// Said once a visit: the back camera's flash isn't available in this browser.
+let toldNoTorch = false;
 const write = (k, v) => { try { localStorage.setItem(k, v); } catch { /* storage blocked */ } };
 
 /**
@@ -269,6 +272,28 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
     onShot?.(-1);
   };
 
+  // How bright the picture is right now (0 to 255): the average of a tiny
+  // copy of the frame, for timing a shot to its flash (lib/flashSync.js).
+  const probeRef = useRef(null);
+  const brightness = () => {
+    const el = videoRef.current;
+    if (!el?.videoWidth) return 0;
+    const probe = (probeRef.current ||= Object.assign(document.createElement("canvas"), { width: 32, height: 24 }));
+    const g = probe.getContext("2d", { willReadFrequently: true });
+    g.drawImage(el, 0, 0, 32, 24);
+    const d = g.getImageData(0, 0, 32, 24).data;
+    let sum = 0;
+    for (let i = 0; i < d.length; i += 4) sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    return sum / (d.length / 4);
+  };
+  // The next frame from the camera, or a moment, if none comes.
+  const nextFrame = () => new Promise((resolve) => {
+    const el = videoRef.current;
+    const done = () => { clearTimeout(timer); resolve(); };
+    const timer = setTimeout(done, 120);
+    if (el?.requestVideoFrameCallback) el.requestVideoFrameCallback(done);
+  });
+
   const shoot = async () => {
     if (status !== "live" || busy || left <= 0 || developing >= MAX_DEVELOPING) return;
     // First, inside the tap: a stalled preview can only be restarted from one.
@@ -278,15 +303,40 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
     if (sound) wakeShutter();
     let frame = null;
     let lit = false;
+    // Whether the flash really lit the shot, which picks its look: with the
+    // flash on but none available, it's a natural-light photo.
+    let fired = false;
+    // Earlier shots developing and being checked wait until this one's taken.
+    const resume = holdBackground();
     try {
       const el = videoRef.current;
       if (!(await ready) || !el?.videoWidth) {
         toast({ tone: "error", title: "The camera isn't showing a picture yet", body: "Try again, or close the camera and open it again. No shot was used." });
         return;
       }
+      const wait = { read: brightness, next: nextFrame };
       if (flash) {
-        if (mirrored) { setBlink(true); await new Promise((r) => setTimeout(r, 140)); }
-        else if ((lit = await torch(true))) await new Promise((r) => setTimeout(r, 260));
+        const before = brightness();
+        // The screen lights a selfie; the torch, the back camera. Either way
+        // the shot waits until the light shows in the picture and the
+        // camera's exposure has settled on it.
+        if (mirrored) {
+          setBlink(true);
+          fired = true;
+          await waitForLight({ before, ...wait, maxMs: 700 });
+        } else if ((lit = await torch(true))) {
+          fired = true;
+          await waitForLight({ before, ...wait, maxMs: 1000 });
+        } else if (!toldNoTorch) {
+          toldNoTorch = true;
+          toast({ title: "No flash in this browser", body: "It doesn't let Mesh use this phone's flash, so shots use the light that's there. Selfies still get the screen's flash." });
+        }
+      }
+      // A black picture (the camera only just back, or nothing to see) gets a
+      // moment to come through, and isn't taken if it doesn't.
+      if (await waitForPicture({ ...wait, maxMs: 500 }) < BLACK) {
+        toast({ tone: "error", title: "Too dark to see anything", body: flash ? "Try somewhere with a little light. No shot was used." : "Turn the flash on, or find some light. No shot was used." });
+        return;
       }
       // What the viewfinder shows: the 4:3 middle, narrowed by the zoom.
       // Turned sideways, the frames arrive the right way up for the world, so
@@ -309,6 +359,7 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
       if (lit) torch(false);
       setBlink(false);
       setBusy(false);
+      resume();
     }
     if (!frame) return;
 
@@ -319,9 +370,10 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
     // The camera is ready again now. Developing is heavy, so shots take turns,
     // and each frame is let go of once it's done with (phones only have so
     // much memory for pictures, and a night of shots used to run out of it).
-    const look = { flash, mirrored, date: new Date() };
+    const look = { flash: fired, mirrored, date: new Date() };
     setDeveloping((n) => n + 1);
     developQueue.current = developQueue.current
+      .then(backgroundTurn)
       .then(() => developFrame(frame, { x: 0, y: 0, w: frame.width, h: frame.height }, look))
       .then((developed) => queueShot(roll, developed, (err) => {
         giveBack();
@@ -441,7 +493,7 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
         <span className="absolute bottom-3 right-3"><SevenSeg text={today} height={14} color={STAMP_COLOR} glow /></span>
       </div>
     )}
-    {blink && <span className="pointer-events-none absolute inset-0 bg-white" aria-hidden="true" />}
+
     {shot > 0 && (
       <span key={shot} aria-hidden="true">
         <span className="shutter-top pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-black" />
@@ -481,6 +533,8 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
         {flipButton || <span />}
       </div>
       <p className="sr-only" aria-live="polite">{shot > 0 ? "Photo taken. " : ""}{left} shots left</p>
+      {/* A selfie's flash: the whole screen, white, for as much light on faces as it can give. */}
+      {blink && <span className="pointer-events-none fixed inset-0 z-[60] bg-white" aria-hidden="true" />}
     </div>,
     document.body,
   );

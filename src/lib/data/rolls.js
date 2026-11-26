@@ -16,6 +16,7 @@ import { dataUrlBlob, fetchInline, isInline } from "../media";
 import { forget, pushRollDeveloped, remind } from "../push.js";
 import { siteOrigin } from "../native.js";
 import { createQueue } from "../shotQueue.js";
+import { backgroundTurn } from "../flashSync.js";
 
 export const SHOTS_PER_PERSON = 27;
 export const MAX_MEMBERS = 50;
@@ -233,6 +234,8 @@ export function onShotQueue(listener) {
 
 async function fileShot({ roll, blob, width, height }) {
   const file = new File([blob], `roll-${Date.now()}.jpg`, { type: "image/jpeg" });
+  // The check is heavy, so it waits while another shot is being taken.
+  await backgroundTurn();
   await assertSafe(file);
   const { url } = await uploadRollShot(file);
   const profile = await myProfile();

@@ -1,50 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Sparkles } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import { FEED_TABS } from "../../lib/surfaces";
-import { interestById } from "../../lib/interests";
 import { navigate } from "../../lib/router";
 import { scrollOrRefresh } from "./scrollOrRefresh";
 
-const CHIP = "press inline-flex min-h-9 shrink-0 items-center rounded-full px-3.5 text-caption font-semibold transition-colors";
-
 // The feed (For you or Following) is a menu, like Instagram's, rather than
-// side-by-side tabs; the viewer's interests follow as chips that narrow For
-// you. `topic` is "all" or an interest id.
-export default function FeedTabs({ mode, topic, interests = [], onTopic, onEdit, guest = false }) {
-  const topics = interests.map((id) => interestById(id)).filter(Boolean);
-  const feeds = guest ? [] : FEED_TABS;
-  if (!feeds.length && !topics.length) return null;
-  const current = mode === "following" ? "following" : topic === "all" ? "foryou" : topic;
-
-  const pick = (id) => {
-    if (id === current) return id === "foryou" || id === "following" ? scrollOrRefresh() : onTopic("all");
-    if (id === "following") return navigate(FEED_TABS.find((t) => t.id === id).path);
-    onTopic(id === "foryou" ? "all" : id);
-    if (mode !== "foryou") navigate("/");
-  };
-  const chip = (id, label) => {
-    const on = id === current;
-    return (
-      <button key={id} type="button" role="radio" aria-checked={on} onClick={() => pick(id)}
-        className={`${CHIP} ${on ? "bg-fg text-canvas" : "bg-surface-2 text-fg-muted hover:bg-surface-3 hover:text-fg"}`}>
-        {label}
-      </button>
-    );
-  };
-
+// side-by-side tabs. Interests narrow Search's Explore grid, not Home.
+export default function FeedTabs({ mode, guest = false }) {
+  if (guest) return null;
+  const current = mode === "following" ? "following" : "foryou";
+  const pick = (id) => (id === current ? scrollOrRefresh() : navigate(FEED_TABS.find((t) => t.id === id).path));
   return (
     <div data-tour="feed-tabs" className="flex items-center gap-2 px-4 py-2">
-      {feeds.length > 0 && <FeedPicker mode={mode} onPick={pick} />}
-      <div role="radiogroup" aria-label="Interests" className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto no-scrollbar">
-      {topics.map((t) => chip(t.id, t.label))}
-      {onEdit && (topics.length ? (
-        <button type="button" onClick={onEdit} className={`${CHIP} text-accent-text hover:underline`}>Edit</button>
-      ) : (
-        <button type="button" onClick={onEdit} className={`${CHIP} gap-1.5 bg-accent-soft text-accent-ring`}>
-          <Sparkles size={14} aria-hidden="true" /> Pick your interests
-        </button>
-      ))}
-      </div>
+      <FeedPicker mode={mode} onPick={pick} />
     </div>
   );
 }

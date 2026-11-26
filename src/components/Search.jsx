@@ -4,7 +4,8 @@ import {
   BadgeCheck, ArrowRight, SearchX, Play, Type, Lock,
 } from "lucide-react";
 import { search, recentSearches, rememberSearch, forgetSearch, clearRecentSearches, loadPool } from "../lib/search";
-import { openUserProfile, openPost, openWatch, me } from "../lib/db";
+import { openUserProfile, openPost, openWatch, fetchTopicPosts, me } from "../lib/db";
+import { interestById } from "../lib/interests";
 import { rankFeed } from "../lib/algorithm";
 import { navigate } from "../lib/router";
 import { usePostStates } from "../lib/usePostStates";
@@ -21,9 +22,10 @@ import Button from "./ui/Button";
 import Badge from "./ui/Badge";
 import IconButton from "./ui/IconButton";
 import { Highlight } from "./ui/RichText";
-import { ErrorState, Skeleton, Spinner, Loading } from "./ui/States";
+import { EmptyState, ErrorState, Skeleton, Spinner, Loading } from "./ui/States";
 import PostCard, { POST_LIST } from "./PostCard";
 import SuggestedPeople, { FollowButton } from "./SuggestedPeople";
+import { InterestChips } from "./Interests";
 
 const FILTERS = [
   { id: "top", label: "Top" },
@@ -202,33 +204,49 @@ function Discover({ recent, onPick, onForget, onClear }) {
   );
 }
 
-// Explore mosaic, ranked with the feed ranker.
+// The interest Explore is narrowed to, kept while Mesh is open.
+let lastTopic = "all";
+
+// Explore mosaic, ranked with the feed ranker. The viewer's interests sit
+// above it as chips that narrow it to posts tagged with one.
 function Explore() {
-  const { following, hiddenAuthors, hiddenWords, hideAi } = useShell();
+  const { following, hiddenAuthors, hiddenWords, hideAi, interests, openInterests, guest } = useShell();
+  const [chosen, setChosen] = useState(lastTopic);
+  // An interest taken off the list since stops narrowing it.
+  const topic = interests?.includes(chosen) ? chosen : "all";
   const [items, setItems] = useState(null);
   const [error, setError] = useState(false);
+  const runId = useRef(0);
 
   const load = useCallback(async () => {
+    const id = ++runId.current; // a quicker later pick wins
     try {
-      const { posts, affinity } = await loadPool();
-      const ranked = rankFeed(posts.filter((p) => !p.groupId), { followingSet: following, affinity, myUid: me(), hiddenWords, hideAi });
+      const [{ posts, affinity }, tagged] = await Promise.all([loadPool(), topic === "all" ? null : fetchTopicPosts(topic)]);
+      const ranked = rankFeed((tagged || posts).filter((p) => !p.groupId), { followingSet: following, affinity, myUid: me(), interests, hiddenWords, hideAi });
+      if (id !== runId.current) return;
       setItems(ranked.filter((p) => p.authorId !== me() && !hiddenAuthors.has(p.authorId)).slice(0, 30));
       setError(false);
-    } catch { setError(true); }
-  }, [following, hiddenAuthors, hiddenWords, hideAi]);
+    } catch { if (id === runId.current) setError(true); }
+  }, [topic, following, hiddenAuthors, interests, hiddenWords, hideAi]);
 
   useEffect(() => { (async () => { await load(); })(); }, [load]);
 
+  const pick = (t) => { lastTopic = t; setChosen(t); setItems(null); setError(false); };
+
   return (
     <section aria-labelledby="explore-h" className="py-4">
-      <h2 id="explore-h" className="mb-3 px-4 text-title-3 md:px-6">Explore</h2>
+      <h2 id="explore-h" className={`${interests?.length || !guest ? "mb-1" : "mb-3"} px-4 text-title-3 md:px-6`}>Explore</h2>
+      <InterestChips interests={interests} value={topic} onChange={pick} onEdit={guest ? undefined : openInterests} className="mb-2 md:px-6" />
       {error && <ErrorState compact title="Couldn't load Explore" onRetry={() => { setError(false); setItems(null); load(); }} />}
       {items === null && !error && (
         <div className="grid grid-cols-3 gap-0.5 px-0.5">
           {Array.from({ length: 9 }, (_, i) => <Skeleton key={i} className="aspect-square !rounded-none" />)}
         </div>
       )}
-      {items?.length === 0 && <p className="px-4 text-callout text-fg-muted md:px-6">Nothing to explore yet. Be the first to post.</p>}
+      {items?.length === 0 && (topic === "all"
+        ? <p className="px-4 text-callout text-fg-muted md:px-6">Nothing to explore yet. Be the first to post.</p>
+        : <EmptyState compact title={`Nothing about ${interestById(topic)?.label || "this"} yet`} body="Posts tagged with this interest show here."
+            action={<Button onClick={() => pick("all")}>Show everything</Button>} />)}
       {items?.length > 0 && (
         <ul className="grid grid-flow-dense grid-cols-3 gap-0.5 px-0.5">
           {items.map((p, i) => <Tile key={p.id} post={p} tall={(p.kind === "short" || p.kind === "video") && i % 5 === 1} />)}

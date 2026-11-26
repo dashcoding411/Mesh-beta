@@ -475,6 +475,10 @@ posts labelled as made with AI are dropped for viewers who hide them (the
 their own posts; a moderator can add the label after an "unlabelled AI"
 report.
 
+Home isn't narrowed by interest. The viewer's interests are chips on Search's
+Explore grid and on Flicks, each narrowing it to posts tagged with that
+interest (`fetchTopicPosts`).
+
 Followers-only posts are fetched with a query per followed author (up to 100),
 because the rules have to check each author's follower list.
 
@@ -610,6 +614,33 @@ readers, and the rules run the hate filter over them; the editor runs
   2.5 seconds, and reopens the camera after 6 (at most three times a minute).
 - The camera's turn (`useTurn`) is read again 150 ms and 600 ms after the
   phone turns, since the angle and the window's size can arrive apart.
+
+**The flash** (`lib/flashSync.js`, 23 November 2026). A phone's torch takes
+a moment to come on, the picture arrives a few frames late, and the exposure
+then settles, so a fixed wait sometimes caught the frame before the light.
+The shot now waits until the light shows in the picture (the brightness of a
+32x24 copy of each frame rises) and has held steady for two frames, up to a
+second; in a bright place it only waits a moment, and time the phone was too
+busy to look doesn't count against the wait. While a shot is being taken,
+earlier shots' developing and image checks wait (`holdBackground`,
+`backgroundTurn`), since they run on the same thread as the timing and could
+freeze it at exactly the wrong moment. A selfie's flash fills the whole screen
+with white. The look follows whether the flash really fired: with the flash
+switched on but no torch in the browser (said once a visit), it's the
+natural-light look, not the flash's. A pitch-black frame isn't taken, and no
+shot is used.
+
+**High quality, the same look in any light** (`developFrame`, same date).
+Every shot develops at 2048 px on the long side: a smaller crop (zoomed in,
+or a camera that sends less) is enlarged smoothly and given its crispness
+back (`sharpen`: brightness only, gently, leaving flat areas and their noise
+alone), so the grain sits on a clean, full-size picture, never a small, soft
+one blown up. Before the look, a frame is evened out only as far as it needs
+(`frameStats`, `evenOut`): a strong colour cast pulled back to a mild one (a
+mild one, like a warm shop window, is kept), a hazy frame's blacks deepened,
+a dim one brightened within limits (never with the flash, whose dark
+backgrounds are the point), and a noisy one's coloured speckle cleaned off
+(`quietColour`). A well-exposed photo goes through exactly as before.
 
 The roll camera is a mid-2000s compact. Shots get a buzz, a synthesised
 shutter click, blades and "TAKEN". Zoom is a W/T rocker (held), a pinch, or
@@ -925,7 +956,10 @@ screening questions, age limits, and Admin Assist conditions (links, new
 accounts, contact details, minimum length, media, strikes, slow mode, banned
 words) that decline or hold posts. `circlePostOkAs` enforces them; the client
 mirrors them for messaging. Circles also have featured posts, topics, a
-community chat, guides with member progress, and a banner and photo.
+community chat, guides with member progress, and a banner and photo. The
+owner changes those where they are: pointing at either outlines it and shows
+a pencil in its corner (`ui/EditHover`, always showing on touch screens), and
+a click opens the picker (`useCircleImage`, shared with Manage's Look tab).
 Owners can also pick an accent colour, write a welcome note for new visitors,
 rename what members are called (`memberTitle`) and hide the Guides, Gatherings
 or Members tabs.

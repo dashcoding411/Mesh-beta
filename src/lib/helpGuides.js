@@ -47,7 +47,7 @@ export const GUIDES = [
       "Choose **Google**, or type your email address and make a password.",
       "Enter your real birth year. Mesh is only for people 16 and over.",
       "Pick a username and, if you like, a daily limit for Home and Flicks.",
-      "Choose a few interests, so For you shows things you care about.",
+      "Choose a few interests, so Search, Flicks and Circles show things you care about.",
     ],
     tips: [
       "Passwords need at least 8 characters, with a capital letter, a number and a symbol.",
@@ -64,7 +64,7 @@ export const GUIDES = [
       "On a phone, the menu button (three lines, top left) opens everything else: Flicks, News, Circles, Brick mode, Settings and Help.",
       "On a phone, swipe left on Home to open the camera, for a story or to scan a Mesh QR code.",
       "On a computer, all of these are in the sidebar on the left. Settings, Brick mode and Help are under **More**.",
-      "The magnifying glass searches for people, posts, circles and news. The bell shows your notifications.",
+      "The magnifying glass searches for people, posts, circles and news. Below it, Explore can be narrowed to one of your interests. The bell shows your notifications.",
     ],
     tips: ["On a computer, point at any button to see its name."],
     go: { label: "Take the full tour", run: "tour" },

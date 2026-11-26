@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, Clock, ImagePlus, Lock, Settings2, UserPlus, Users, MessagesSquare, CalendarDays, ScrollText, ListChecks, X } from "lucide-react";
+import { ArrowLeft, Check, Clock, Lock, Settings2, UserPlus, Users, MessagesSquare, CalendarDays, ScrollText, ListChecks, X } from "lucide-react";
 import { accentOf } from "../lib/covers";
 import { useCallback, useEffect, useState } from "react";
 import { CircleAvatar, CircleBanner } from "./circle/CircleImages";
@@ -12,6 +12,7 @@ import { Guides } from "./circle/Guides";
 import { plural } from "../lib/format";
 import { goBack } from "../lib/router";
 import { usePageTitle } from "../lib/usePageTitle";
+import { useCircleImage } from "../lib/useCircleImage";
 import { PrivacyBadge } from "./Circles";
 import { About } from "./circle/About";
 import { CircleGatherings } from "./circle/CircleGatherings";
@@ -23,6 +24,7 @@ import { activeLimits } from "./circle/status";
 import { useShell } from "./shell/ShellContext";
 import Badge from "./ui/Badge";
 import Button from "./ui/Button";
+import EditHover from "./ui/EditHover";
 import { ConfirmDialog } from "./ui/Dialog";
 import IconButton from "./ui/IconButton";
 import { EmptyState, Skeleton } from "./ui/States";
@@ -71,6 +73,7 @@ export default function CirclePage({ circleId }) {
 
   const { profile, inbox, guest, needsAccount } = useShell();
   const [chatBusy, setChatBusy] = useState(false);
+  const image = useCircleImage(group, load);
 
   if (group === undefined) {
     return (
@@ -155,16 +158,23 @@ export default function CirclePage({ circleId }) {
     <div data-scroll className="min-h-0 flex-1 overflow-y-auto">
       <CircleBanner group={group} className="h-40 sm:h-56">
         <div className="absolute inset-0 bg-gradient-to-t from-canvas via-canvas/10 to-transparent" />
-        <IconButton icon={ArrowLeft} label="Back to Circles" tone="overlay" className="absolute left-2 top-[calc(0.5rem+env(safe-area-inset-top))]"
+        <IconButton icon={ArrowLeft} label="Back to Circles" tone="overlay" className="absolute left-2 top-[calc(0.5rem+env(safe-area-inset-top))] z-[1]"
           onClick={() => goBack("/circles")} />
+        {/* The admin changes the banner and photo where they are. */}
         {isOwner && (
-          <Button size="sm" icon={ImagePlus} className="absolute bottom-14 right-3 !bg-black/45 !text-white backdrop-blur-sm hover:!bg-black/60"
-            onClick={() => openManage("look")}>{group.bannerUrl ? "Edit look" : "Add a banner"}</Button>
+          <EditHover label={group.bannerUrl ? "Change the banner" : "Add a banner"} busy={image.busy === "bannerUrl"}
+            onClick={() => image.choose("bannerUrl")} pencil="right-3 top-[calc(0.75rem+env(safe-area-inset-top))]" />
         )}
       </CircleBanner>
 
       <div className="relative mx-auto -mt-12 max-w-3xl px-4 pb-16 md:px-6">
-        <CircleAvatar group={group} size={88} className="mb-3 ring-4 ring-canvas" />
+        <div className="relative mb-3 w-fit">
+          <CircleAvatar group={group} size={88} className="ring-4 ring-canvas" />
+          {isOwner && (
+            <EditHover label={group.photoUrl ? "Change the circle photo" : "Add a circle photo"} busy={image.busy === "photoUrl"}
+              onClick={() => image.choose("photoUrl")} rounded="rounded-control" pencil="-bottom-2 -right-2 border-2 border-canvas" />
+          )}
+        </div>
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -234,6 +244,7 @@ export default function CirclePage({ circleId }) {
         </div>
       </div>
 
+      {isOwner && <>{image.inputs}{image.cropper}</>}
       {dialog === "manage" && (
         <ManageDialog group={group} isOwner={isOwner} section={manageSection} onSection={setManageSection}
           onClose={() => setDialog(null)} onSaved={load} onCountChange={setMemberCount} />

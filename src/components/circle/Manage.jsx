@@ -1,15 +1,14 @@
 // Circle management: requests, approval queue, limits, details, appearance.
 import { Check, Hourglass, ImagePlus, Trash2, Users, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AGE_LIMITS, approveJoinRequest, approvePost, declineJoinRequest, deleteGroup, effectiveAutomod,
   deletePost, fetchJoinRequests, fetchPendingPosts, setCircleInterests, setCircleLimits,
-  setCircleRules, setCircleTopics, setScreeningQuestions, setCircleImage, setCircleCover, COVER_COLORS, setCircleCustom,
+  setCircleRules, setCircleTopics, setScreeningQuestions, setCircleCover, COVER_COLORS, setCircleCustom,
 } from "../../lib/db";
 import { coverClass, LATTICE, CIRCLE_ACCENTS } from "../../lib/covers";
-import { validateMediaFile } from "../../lib/validate";
 import { CircleAvatar, CircleBanner } from "./CircleImages";
-import PhotoCropper from "../ui/PhotoCropper";
+import { useCircleImage } from "../../lib/useCircleImage";
 import { shortTime } from "../../lib/format";
 import { navigate } from "../../lib/router";
 import { InterestToggles } from "../Interests";
@@ -108,41 +107,15 @@ function CustomEditor({ group, onSaved }) {
 
 function LookEditor({ group, onSaved }) {
   const toast = useToast();
-  const [busy, setBusy] = useState(null); // "bannerUrl" | "photoUrl" | "cover"
-  const [cropping, setCropping] = useState(null);
-  const bannerInput = useRef(null);
-  const photoInput = useRef(null);
-
-  const saveImage = async (field, file) => {
-    if (file) {
-      const v = validateMediaFile(file, "image");
-      if (v.error) return toast({ tone: "error", title: v.error });
-    }
-    setBusy(field);
-    try {
-      await setCircleImage(group, field, file);
-      await onSaved();
-      toast({ title: file ? (field === "bannerUrl" ? "Banner updated" : "Photo updated") : (field === "bannerUrl" ? "Banner removed" : "Photo removed") });
-    } catch (err) {
-      toast({ tone: "error", title: "Couldn't save that", body: err?.name === "UnsafeImageError" || err?.message?.includes("quickly") ? err.message : "Check your connection and try again." });
-    } finally {
-      setBusy(null);
-    }
-  };
-  const pick = (field) => (e) => {
-    const f = e.target.files?.[0];
-    e.target.value = "";
-    if (!f) return;
-    // Only the square photo goes through the cropper.
-    if (field === "photoUrl") setCropping(f);
-    else saveImage(field, f);
-  };
+  const image = useCircleImage(group, onSaved);
+  const [coverBusy, setCoverBusy] = useState(false);
+  const busy = image.busy || (coverBusy && "cover");
 
   const saveCover = async (id) => {
-    setBusy("cover");
+    setCoverBusy(true);
     try { await setCircleCover(group.id, id); await onSaved(); }
     catch { toast({ tone: "error", title: "Couldn't change the colour" }); }
-    finally { setBusy(null); }
+    finally { setCoverBusy(false); }
   };
 
   return (
@@ -152,12 +125,11 @@ function LookEditor({ group, onSaved }) {
         <p className="mb-2 text-caption text-fg-muted">Wide photos work best (3:1)</p>
         <CircleBanner group={group} className="h-28 rounded-card" />
         <div className="mt-2 flex flex-wrap gap-2">
-          <Button size="sm" icon={ImagePlus} loading={busy === "bannerUrl"} onClick={() => bannerInput.current?.click()}>
+          <Button size="sm" icon={ImagePlus} loading={busy === "bannerUrl"} onClick={() => image.choose("bannerUrl")}>
             {group.bannerUrl ? "Change banner" : "Add a banner"}
           </Button>
-          {group.bannerUrl && <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => saveImage("bannerUrl", null)}>Remove</Button>}
+          {group.bannerUrl && <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => image.remove("bannerUrl")}>Remove</Button>}
         </div>
-        <input ref={bannerInput} type="file" accept="image/*" className="hidden" onChange={pick("bannerUrl")} aria-hidden="true" tabIndex={-1} />
       </section>
 
       <section aria-labelledby="look-photo">
@@ -165,17 +137,14 @@ function LookEditor({ group, onSaved }) {
         <div className="flex items-center gap-4">
           <CircleAvatar group={group} size={72} />
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" icon={ImagePlus} loading={busy === "photoUrl"} onClick={() => photoInput.current?.click()}>
+            <Button size="sm" icon={ImagePlus} loading={busy === "photoUrl"} onClick={() => image.choose("photoUrl")}>
               {group.photoUrl ? "Change photo" : "Add a photo"}
             </Button>
-            {group.photoUrl && <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => saveImage("photoUrl", null)}>Remove</Button>}
+            {group.photoUrl && <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => image.remove("photoUrl")}>Remove</Button>}
           </div>
         </div>
-        <input ref={photoInput} type="file" accept="image/*" className="hidden" onChange={pick("photoUrl")} aria-hidden="true" tabIndex={-1} />
-        {cropping && (
-          <PhotoCropper file={cropping} shape="square" title="Adjust the circle photo"
-            onCancel={() => setCropping(null)} onDone={async (f) => { setCropping(null); await saveImage("photoUrl", f); }} />
-        )}
+        {image.inputs}
+        {image.cropper}
       </section>
 
       <fieldset>

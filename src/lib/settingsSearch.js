@@ -34,7 +34,7 @@ export const SETTINGS_INDEX = [
   { id: "install", label: "Install Mesh", group: "Notifications", keywords: ["app", "home screen", "add to home screen", "download", "pwa", "iphone", "android"], desc: "Put Mesh on your home screen like an app", go: { scroll: "install" } },
 
   // What you see
-  { id: "interests", label: "Your interests", group: "What you see", keywords: ["topics", "feed", "for you", "recommendations", "algorithm"], desc: "Shapes For you, Flicks and suggestions", go: { run: "interests" } },
+  { id: "interests", label: "Your interests", group: "What you see", keywords: ["topics", "feed", "explore", "recommendations", "algorithm"], desc: "Shapes Explore, Flicks and suggestions", go: { run: "interests" } },
   { id: "hidden", label: "Hidden words", group: "What you see", keywords: ["mute words", "filter", "block words", "spoilers", "keywords", "triggers"], desc: "Hide posts and comments with these words", go: { dialog: "hidden" } },
   { id: "journalist", label: "Become a journalist", group: "Account", keywords: ["journalist", "news", "reporter", "write news", "apply", "press", "newsroom"], desc: "Apply to publish news on Mesh", go: { run: "journalist" } },
   { id: "advertise", label: "Advertise on Mesh", group: "Account", keywords: ["ad", "ads", "advertise", "advertising", "promote", "business", "sponsor"], desc: "Ask for an ad spot in Home", go: { run: "advertise" } },

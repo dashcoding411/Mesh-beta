@@ -29,11 +29,12 @@ export function InterestToggles({ value, onChange, max = MAX_INTERESTS, options 
   );
 }
 
-// Feed interest filter: a radio group, exactly one selected.
-export function InterestChips({ interests, value, onChange, onEdit, overlay = false }) {
+// Feed interest filter: a radio group, exactly one selected. `className`
+// replaces the line under the row.
+export function InterestChips({ interests, value, onChange, onEdit, overlay = false, className = overlay ? "" : "border-b border-line" }) {
   if (!interests?.length) {
     return onEdit ? (
-      <div className={`flex gap-2 overflow-x-auto no-scrollbar px-4 py-2 ${overlay ? "" : "border-b border-line"}`}>
+      <div className={`flex gap-2 overflow-x-auto no-scrollbar px-4 py-2 ${className}`}>
         <button type="button" onClick={onEdit}
           className={`press inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-caption font-semibold ${
             overlay ? "bg-white/20 text-white backdrop-blur" : "bg-accent-soft text-accent-ring"
@@ -46,7 +47,7 @@ export function InterestChips({ interests, value, onChange, onEdit, overlay = fa
   const chips = [{ id: "all", label: "All" }, ...interests.map((id) => interestById(id)).filter(Boolean)];
   return (
     <div role="radiogroup" aria-label="Show posts about"
-      className={`flex gap-2 overflow-x-auto no-scrollbar px-4 py-2 ${overlay ? "" : "border-b border-line"}`}>
+      className={`flex gap-2 overflow-x-auto no-scrollbar px-4 py-2 ${className}`}>
       {chips.map((c) => {
         const on = value === c.id;
         return (
