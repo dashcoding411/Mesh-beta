@@ -6,7 +6,7 @@ vi.mock("../db", () => ({
   tsMillis: (t) => (typeof t === "number" ? t : 0),
   isHeld: (p) => (p?.reportCount || 0) >= 3 && p?.modStatus !== "cleared",
 }));
-const { latestFirst, rankFeed, screenForViewer } = await import("../algorithm");
+const { explainPick, latestFirst, rankFeed, scorePost, screenForViewer, whyPicked } = await import("../algorithm");
 
 const now = Date.now();
 let n = 0;
@@ -86,5 +86,47 @@ describe("latestFirst", () => {
       post({ id: "reposted", createdAt: now - 5 * 3600_000, repostedBy: [{ uid: "f", at: now - 30_000 }] }),
     ];
     expect(latestFirst(list, ctx).map((p) => p.id)).toEqual(["reposted", "new", "middle", "old"]);
+  });
+});
+
+describe("what For you and Flicks count", () => {
+  it("never counts how long people watched", () => {
+    const clip = post({ kind: "short", viewCount: 200, completeCount: 190 });
+    const skipped = { ...clip, completeCount: 3 };
+    // Close, not equal: freshness moves on by the microsecond between the two.
+    expect(scorePost(clip, ctx)).toBeCloseTo(scorePost(skipped, ctx), 5);
+  });
+
+  it("counts a save for more than a comment", () => {
+    const saved = post({ saveCount: 6 });
+    const argued = { ...saved, saveCount: 0, commentCount: 6 };
+    expect(scorePost(saved, ctx)).toBeGreaterThan(scorePost(argued, ctx));
+  });
+});
+
+describe("why a post was picked", () => {
+  it("says you follow the author before anything else", () => {
+    const p = post({ authorId: "ana", authorName: "ana", saveCount: 40, topics: ["music"] });
+    const why = explainPick(p, { ...ctx, followingSet: new Set(["ana"]), interests: ["music"] });
+    expect(why[0]).toBe("You follow @ana.");
+    expect(why).toHaveLength(2);
+  });
+
+  it("names a topic you picked, and posts people keep saving", () => {
+    const p = post({ authorName: "sam", topics: ["music"], saveCount: 30, sendCount: 10, createdAt: now - 3 * 86_400_000 });
+    const why = explainPick(p, { ...ctx, interests: ["music"] });
+    expect(why).toContain("It's about Music, one of your topics.");
+    expect(why).toContain("People have been saving and sharing it.");
+  });
+
+  it("is honest when nothing in particular stands out", () => {
+    const p = post({ createdAt: now - 5 * 86_400_000 });
+    expect(explainPick(p, ctx)).toEqual(["It's recent. For you shuffles a little each visit."]);
+  });
+
+  it("keeps the reasons for each post it ranks", () => {
+    const p = post({ authorId: "kai", authorName: "kai" });
+    rankFeed([p], { ...ctx, followingSet: new Set(["kai"]) });
+    expect(whyPicked(p.id)?.[0]).toBe("You follow @kai.");
   });
 });

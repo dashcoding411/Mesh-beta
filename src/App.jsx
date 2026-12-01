@@ -90,6 +90,7 @@ const NEEDS_CONTACT = new Set([
 const WelcomeLazy = lazy(loadWelcome);
 const WhatsOn = lazy(() => import("./components/WhatsOn"));
 const Help = lazy(() => import("./components/Help"));
+const HowMeshWorks = lazy(() => import("./components/HowMeshWorks"));
 const WeekRecap = lazy(() => import("./components/WeekRecap"));
 const StaffStats = lazy(() => import("./components/StaffStats"));
 const Rolls = lazy(() => import("./components/rolls/Rolls"));
@@ -107,7 +108,7 @@ const InterestsDialog = named(() => import("./components/Interests"), "Interests
 
 const SECTION_TITLES = {
   foryou: null, flicks: "Flicks", news: "News", circles: "Circles", search: "Search",
-  notifications: "Notifications", leaderboard: "Leaderboard", whatson: "What's on", rolls: "Rolls", help: "Help",
+  notifications: "Notifications", leaderboard: "Leaderboard", whatson: "What's on", rolls: "Rolls", help: "Help", how: "How Mesh works",
 };
 
 // Brick-mode section for a page. Messaging, News, notifications, settings and
@@ -558,6 +559,7 @@ export default function App() {
       case "leaderboard": content = <Leaderboard groupId={page.groupId} />; break;
       case "whatson": content = <WhatsOn />; break;
       case "help": content = <Help key={page.id || "home"} guideId={page.id} />; break;
+      case "how": content = <HowMeshWorks />; break;
       case "rolls": content = <Rolls rollId={page.id} />; break;
       default: content = <HomeFeed key={`home-${feedKey}`} />;
     }

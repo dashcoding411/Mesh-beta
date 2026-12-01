@@ -156,6 +156,9 @@ export default function Welcome({ signedIn, onBrowse }) {
                   </li>
                 ))}
               </ul>
+              <a href="/how-mesh-works" onClick={inApp("/how-mesh-works")} className="mt-3 inline-flex min-h-6 items-center text-callout font-semibold text-accent-text hover:underline">
+                How Mesh works
+              </a>
             </li>
           </ul>
         </section>
@@ -172,6 +175,7 @@ export default function Welcome({ signedIn, onBrowse }) {
 
       <footer className="mx-auto max-w-5xl px-4 pb-[calc(2rem+env(safe-area-inset-bottom))] pt-8 md:px-6">
         <nav aria-label="Policies" className="flex flex-wrap gap-x-5 gap-y-1 text-caption text-fg-subtle">
+          <a href="/how-mesh-works" onClick={inApp("/how-mesh-works")} className="inline-flex min-h-6 items-center hover:text-fg hover:underline">How Mesh works</a>
           {Object.entries(DOCUMENT_TITLES).map(([id, title]) => (
             <a key={id} href={`/legal/${id}`} onClick={inApp(`/legal/${id}`)} className="inline-flex min-h-6 items-center hover:text-fg hover:underline">{title}</a>
           ))}

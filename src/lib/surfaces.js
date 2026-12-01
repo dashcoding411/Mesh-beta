@@ -1,6 +1,6 @@
 import {
   Clapperboard, Newspaper, Blend, Search,
-  House, MessageCircle, UserRound, Bell, Trophy, CalendarDays, Aperture, LifeBuoy,
+  House, MessageCircle, UserRound, Bell, Trophy, CalendarDays, Aperture, LifeBuoy, Info,
 } from "lucide-react";
 
 // Product surfaces. Format names are Mesh's own: Stills (photos), Strands
@@ -24,6 +24,7 @@ const ALL = {
   whatson: { id: "whatson", path: "/whats-on", label: "What's on", icon: CalendarDays },
   rolls: { id: "rolls", path: "/rolls", label: "Rolls", icon: Aperture },
   help: { id: "help", path: "/help", label: "Help", icon: LifeBuoy },
+  how: { id: "how", path: "/how-mesh-works", label: "How Mesh works", icon: Info },
 };
 
 export const sectionById = (id) => ALL[id] || ALL.foryou;

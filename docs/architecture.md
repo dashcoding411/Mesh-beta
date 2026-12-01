@@ -524,13 +524,25 @@ messages and load earlier ones on request.
 Published stories by journalists the viewer follows are mixed into Home by
 publication time (not while News is bricked).
 
-Flicks and Search's For you grid are ranked. Posts are scored as expected value per minute of viewer attention so formats
-of very different lengths are comparable. Components: author affinity
-(accumulated from interaction weights, `SIGNAL`), social proof (follows,
-reposts by followed accounts, comments), endorsements (saves and sends above
-likes), retention as delivered attention, a capped interest boost, freshness
-(about a 20h half-life) and per-session jitter. Engagement is damped by the
-slot a post was last served in to counter position bias.
+Flicks and Search's For you grid are ranked. Watch time and completion
+never count: optimising for them is how feeds learn to hook people. The
+components are author affinity (accumulated from interaction weights,
+`SIGNAL`), social proof (follows, reposts by followed accounts, and comments,
+weighted below saves and sends because arguments draw comments), endorsements
+(saves, sends and reposts above likes), a capped boost for the viewer's
+topics, freshness (about a 20h half-life) and per-session jitter, divided by
+a post's length in minutes so formats of very different lengths compete
+fairly. Engagement is damped by the slot a post was last served in to counter
+position bias. Each ranked post keeps its reasons for the visit
+(`explainPick`, `whyPicked`), shown under ••• as "Why am I seeing this?";
+posts on Home say which follow put them there. For you can be switched to
+Newest (remembered on the device), which skips ranking altogether.
+
+`/how-mesh-works` (`HowMeshWorks.jsx`, prerendered for people who aren't
+signed in) says all of this in a few plain lines, with links to check it:
+the ranking code on GitHub, the news, Brick mode and the privacy policy. It's
+linked from the welcome page, Help ("What decides what you see"), Settings
+search and the "Why am I seeing this?" box.
 
 After scoring, `FORMAT_FLOORS` guarantees each format a share of the first
 slots, met progressively to avoid clustering. A diversity pass limits

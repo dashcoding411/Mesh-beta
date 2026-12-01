@@ -1,6 +1,6 @@
-// Post-build: renders the home page, the policy pages, the welcome page and
-// What's on to static HTML (title, description, canonical URL, content) and
-// writes sitemap.xml. The app replaces the content once it loads. The home
+// Post-build: renders the home page, the policy pages, the welcome page,
+// What's on and How Mesh works to static HTML (title, description, canonical
+// URL, content) and writes sitemap.xml. The app replaces the content once it loads. The home
 // page's HTML is also what every other app route starts from.
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -64,7 +64,7 @@ function page(template, { path, canonical = path, title, description, body }) {
  * import, must load without a browser; if one stops doing so, the build
  * fails here and says which.
  */
-async function drawWelcome() {
+async function drawPages() {
   const vite = await createServer({
     root: fileURLToPath(new URL("..", import.meta.url)),
     appType: "custom",
@@ -73,22 +73,30 @@ async function drawWelcome() {
     optimizeDeps: { noDiscovery: true },
   });
   try {
-    const [{ default: Welcome }, { Splash }] = await Promise.all([
+    const [{ default: Welcome }, { Splash }, { HowMeshWorksBody }] = await Promise.all([
       vite.ssrLoadModule("/src/components/Welcome.jsx"),
       vite.ssrLoadModule("/src/components/ui/LogoMark.jsx"),
+      vite.ssrLoadModule("/src/components/HowMeshWorks.jsx"),
     ]);
     // One pass, so the two logos get different gradient ids (see LogoMark).
     const html = renderToStaticMarkup(h(Fragment, null,
       h("div", { "data-boot": "splash" }, h(Splash)),
       h("div", { "data-boot": "welcome" }, h(Welcome, { signedIn: false })),
     ));
-    return `<noscript><p class="bg-surface-2 px-4 py-3 text-center text-callout">Mesh needs JavaScript switched on to sign in and use it.</p></noscript>\n      ${html}`;
+    return {
+      welcome: `<noscript><p class="bg-surface-2 px-4 py-3 text-center text-callout">Mesh needs JavaScript switched on to sign in and use it.</p></noscript>\n      ${html}`,
+      how: `<main class="min-h-dvh bg-canvas text-fg">
+        <p class="mx-auto max-w-2xl px-4 pt-6 md:px-6"><a href="/" class="font-display text-title-3 font-extrabold">Mesh</a></p>
+        ${renderToStaticMarkup(h(HowMeshWorksBody, { standalone: true }))}
+      </main>`,
+    };
   } finally {
     await vite.close();
   }
 }
 
 const template = await readFile(new URL("index.html", dist), "utf8");
+const drawn = await drawPages();
 const today = new Date().toISOString().slice(0, 10);
 const urls = [{ loc: `${SITE_URL}/`, priority: "1.0" }];
 
@@ -100,7 +108,14 @@ const PAGES = [
     canonical: "/",
     title: "Mesh: social media for humans",
     description: "Rolls: a shared disposable camera for every night out that develops at 9am. Plus real news, and an app that knows when to stop. 16+.",
-    body: await drawWelcome(),
+    body: drawn.welcome,
+  },
+  {
+    path: "/how-mesh-works",
+    priority: "0.7",
+    title: "How Mesh works · Mesh",
+    description: "What decides what you see on Mesh: a feed that ends, ranking code anyone can read, news that shows who wrote it, and limits that hold.",
+    body: drawn.how,
   },
   {
     path: "/whats-on",

@@ -6,7 +6,7 @@ import {
 import { search, recentSearches, rememberSearch, forgetSearch, clearRecentSearches, loadPool } from "../lib/search";
 import { openUserProfile, openPost, openWatch, fetchTopicPosts, me } from "../lib/db";
 import { INTEREST_IDS, interestById } from "../lib/interests";
-import { rankFeed } from "../lib/algorithm";
+import { latestFirst, noteWhy, rankFeed } from "../lib/algorithm";
 import { navigate } from "../lib/router";
 import { usePostStates } from "../lib/usePostStates";
 import { shortTime, plural } from "../lib/format";
@@ -14,6 +14,7 @@ import { mediaAlt } from "../lib/a11y";
 import { useShell } from "./shell/ShellContext";
 import HomeHeader from "./shell/HomeHeader";
 import Tabs from "./ui/Tabs";
+import Segmented from "./ui/Segmented";
 import Avatar from "./ui/Avatar";
 import { VerifiedTick } from "./ui/Badges";
 import { tickOf } from "../lib/badges";
@@ -207,6 +208,10 @@ function Discover({ recent, onPick, onForget, onClear }) {
 
 // The topic For you is narrowed to, kept while Mesh is open.
 let lastTopic = "all";
+// Picked (ranked) or Newest, remembered on this device.
+const ORDER_KEY = "mesh:foryou-order";
+const readOrder = () => { try { return localStorage.getItem(ORDER_KEY) === "newest" ? "newest" : "picked"; } catch { return "picked"; } };
+const NEWEST_WHY = ["For you is on Newest, so it's just the latest posts."];
 
 // For you: posts picked for the viewer, as a mosaic ranked with the feed
 // ranker (Home only has the people they follow). Topic chips above it, the
@@ -222,17 +227,26 @@ function ForYou() {
   const [items, setItems] = useState(null);
   const [error, setError] = useState(false);
   const runId = useRef(0);
+  const [order, setOrderState] = useState(readOrder);
+  const setOrder = (o) => {
+    setOrderState(o);
+    setItems(null);
+    try { localStorage.setItem(ORDER_KEY, o); } catch { /* storage blocked: it lasts this visit */ }
+  };
 
   const load = useCallback(async () => {
     const id = ++runId.current; // a quicker later pick wins
     try {
       const [{ posts, affinity }, tagged] = await Promise.all([loadPool(), topic === "all" ? null : fetchTopicPosts(topic)]);
-      const ranked = rankFeed((tagged || posts).filter((p) => !p.groupId), { followingSet: following, affinity, myUid: me(), interests, hiddenWords, hideAi });
+      const ctx = { followingSet: following, affinity, myUid: me(), interests, hiddenWords, hideAi };
+      const pool = (tagged || posts).filter((p) => !p.groupId);
+      const ranked = order === "newest" ? latestFirst(pool, ctx) : rankFeed(pool, ctx);
+      if (order === "newest") ranked.forEach((p) => noteWhy(p.id, NEWEST_WHY));
       if (id !== runId.current) return;
       setItems(ranked.filter((p) => p.authorId !== me() && !hiddenAuthors.has(p.authorId)).slice(0, 30));
       setError(false);
     } catch { if (id === runId.current) setError(true); }
-  }, [topic, following, hiddenAuthors, interests, hiddenWords, hideAi]);
+  }, [topic, order, following, hiddenAuthors, interests, hiddenWords, hideAi]);
 
   useEffect(() => { (async () => { await load(); })(); }, [load]);
 
@@ -240,7 +254,11 @@ function ForYou() {
 
   return (
     <section aria-labelledby="foryou-h" className="py-4">
-      <h2 id="foryou-h" className="mb-1 px-4 text-title-3 md:px-6">For you</h2>
+      <div className="mb-1 flex items-center justify-between gap-3 px-4 md:px-6">
+        <h2 id="foryou-h" className="text-title-3">For you</h2>
+        <Segmented label="Order" value={order} onChange={setOrder} className="w-44"
+          options={[{ id: "picked", label: "Picked" }, { id: "newest", label: "Newest" }]} />
+      </div>
       <InterestChips interests={topics} value={topic} onChange={pick} onEdit={guest ? undefined : openInterests} className="mb-2 md:px-6" />
       {error && <ErrorState compact title="Couldn't load For you" onRetry={() => { setError(false); setItems(null); load(); }} />}
       {items === null && !error && (

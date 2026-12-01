@@ -1,11 +1,12 @@
 import { useState } from "react";
 import {
-  Link2, Share2, EyeOff, Flag, Trash2, UserRound, Check, Send, ShieldAlert, Pencil, VolumeX,
+  Link2, Share2, EyeOff, Flag, Trash2, UserRound, Check, Send, ShieldAlert, Pencil, VolumeX, Info,
 } from "lucide-react";
 import {
   sendPostTo, hidePost, reportPost, deletePost, openUserProfile, kindLabel, me,
 } from "../lib/db";
-import { postUrl } from "../lib/router";
+import { navigate, postUrl } from "../lib/router";
+import { whyPicked } from "../lib/algorithm";
 import { useShell } from "./shell/ShellContext";
 import Dialog, { ConfirmDialog } from "./ui/Dialog";
 import { MenuItem, MenuGroup } from "./ui/Menu";
@@ -109,10 +110,24 @@ export function ShareSheet({ post, onClose }) {
   );
 }
 
+// Why a post is in front of this viewer, when Mesh put it there: the
+// ranker's reasons on For you and Flicks, or the follow that put it on Home.
+// Null for their own posts and ones opened from a link.
+function whyShown(post, following, myUid) {
+  if (post.authorId === myUid) return null;
+  const picked = whyPicked(post.id);
+  if (picked) return picked;
+  if (following?.has(post.authorId)) return [`You follow @${post.authorName}.`];
+  const by = post.repostedBy?.find((r) => following?.has(r.uid));
+  if (by) return [`@${by.username} reposted it. You follow them.`];
+  return null;
+}
+
 export function PostMenu({ post, mine, canModerate, onClose, onRemoved, onEdit }) {
   const toast = useToast();
-  const { toggleMute, guest, needsAccount } = useShell();
-  const [mode, setMode] = useState("menu"); // menu | report | delete
+  const { toggleMute, guest, needsAccount, following } = useShell();
+  const [mode, setMode] = useState("menu"); // menu | report | delete | why
+  const why = whyShown(post, following, me());
   const [busy, setBusy] = useState(false);
   const label = kindLabel(post);
 
@@ -150,6 +165,22 @@ export function PostMenu({ post, mine, canModerate, onClose, onRemoved, onEdit }
     );
   }
 
+  if (mode === "why") {
+    return (
+      <Dialog title="Why you're seeing this" onClose={onClose} variant="center" size="sm"
+        footer={(
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => { onClose(); navigate("/how-mesh-works"); }}>How Mesh works</Button>
+            <Button variant="primary" onClick={onClose}>Got it</Button>
+          </div>
+        )}>
+        <ul className="space-y-2">
+          {why.map((w) => <li key={w} className="text-body">{w}</li>)}
+        </ul>
+      </Dialog>
+    );
+  }
+
   if (mode === "report") {
     return (
       <ReportDialog target={{ type: "post", id: post.id, authorId: post.authorId }} onClose={onClose}
@@ -171,6 +202,9 @@ export function PostMenu({ post, mine, canModerate, onClose, onRemoved, onEdit }
           <MenuItem icon={UserRound} onClick={() => { onClose(); openUserProfile(post.authorId); }}>
             View @{post.authorName}'s profile
           </MenuItem>
+        )}
+        {why && (
+          <MenuItem icon={Info} onClick={() => setMode("why")}>Why am I seeing this?</MenuItem>
         )}
         {!mine && !guest && (
           <MenuItem icon={EyeOff} onClick={hide} disabled={busy} description="Hide it and show fewer posts like it">

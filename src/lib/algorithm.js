@@ -1,16 +1,22 @@
-// Feed ranking.
+// Feed ranking, for For you (in Search) and Flicks. Home isn't ranked: it's
+// the people you follow, newest first (latestFirst).
 //
-// Every post is scored in one unit, expected value per minute of viewer
-// attention, so formats of very different lengths compete on the same axis.
-// Scores are deliberately not normalised per format: that would equate
-// finishing a 15s clip with finishing a 40min video.
+// A post earns its place through what people do that says it was worth it:
+// saves, sends and reposts above likes, then comments; people you follow
+// and authors you interact with; the topics you picked; and how new it is.
+// How long anyone watched never counts: optimising for watch time is how
+// feeds learn to hook people. The code is public, and the How Mesh works
+// page says the same in plain words (components/HowMeshWorks.jsx).
 //
-// Short video still wins on throughput, so FORMAT_FLOORS guarantees each
-// format a share of the first slots after scoring. Borderline posts aren't
-// amplified beyond the author's followers and are spaced apart; reports
-// reduce reach, and enough of them hold a post for review.
+// Each post's score is divided by its length in minutes, so formats of very
+// different lengths compete fairly, and FORMAT_FLOORS gives each format a
+// share of the first slots. Borderline posts aren't amplified beyond the
+// author's followers and are spaced apart; reports reduce reach, and enough
+// of them hold a post for review. Every ranked post keeps a plain-words
+// reason for being there ("Why am I seeing this?", explainPick).
 
 import { tsMillis, isHeld } from "./db";
+import { interestById } from "./interests";
 import { assessText, hitsHiddenWords } from "./moderation";
 import { crowdCopies, recommendable, settled } from "./fresh";
 
@@ -39,7 +45,7 @@ function jitter(id) {
   return h / 997;
 }
 
-// Attention cost in minutes: the score's denominator. Uses a video's real
+// A post's length in minutes: the score's denominator. Uses a video's real
 // duration when known and reading time for text.
 const ATTENTION_MINUTES = { post: 0.25, text: 0.15, short: 0.3, video: 6 };
 
@@ -63,9 +69,10 @@ function interestValue(post, affinity) {
 }
 
 // Social: follows, reposts by followed accounts, and comment activity.
+// Comments count for less than saves and sends: a fight gets plenty of them.
 function socialValue(post, followingSet) {
   const connected = followingSet.has(post.authorId);
-  const msi = Math.log2(1 + settled(post.commentCount, post.freshComments)) * 1.8;
+  const msi = Math.log2(1 + settled(post.commentCount, post.freshComments)) * 0.9;
   const vouches = post.repostedBy?.length || 0;
   return (connected ? 4 : 0) + msi * (connected ? 1.5 : 1) + Math.log2(1 + vouches) * 3;
 }
@@ -79,17 +86,6 @@ function endorsementValue(post) {
     Math.log2(1 + settled(post.sendCount, post.freshSends)) * 2.6 +
     Math.log2(1 + settled(post.repostCount, post.freshReposts)) * 2.2
   );
-}
-
-// Retention as delivered attention. Scales with duration so the later
-// per-minute division doesn't penalise well-retained long videos.
-function deliveredAttention(post) {
-  const starts = post.viewCount || 0;
-  const finishes = post.completeCount || 0;
-  const minutes = attentionCost(post);
-  // Neutral prior for posts with no data yet.
-  const completion = starts < 5 ? 0.5 : Math.min(finishes / starts, 1);
-  return completion * minutes * 3;
 }
 
 function freshnessValue(post) {
@@ -118,8 +114,7 @@ export function scorePost(post, { followingSet, affinity, myUid, interests = [] 
   const earned =
     (interestValue(post, affinity) +
       socialValue(post, followingSet) +
-      endorsementValue(post) * positionBiasFactor(post) * durationWeight +
-      deliveredAttention(post)) /
+      endorsementValue(post) * positionBiasFactor(post) * durationWeight) /
     attentionCost(post);
 
   // Freshness and jitter are added outside the per-minute term.
@@ -160,8 +155,43 @@ export function latestFirst(posts, ctx) {
   return forViewer(posts, ctx).sort((a, b) => at(b) - at(a));
 }
 
+// Why each ranked post is where it is, in plain words, kept for the visit
+// so its menu can say ("Why am I seeing this?").
+const reasons = new Map();
+const keepReasons = (id, list) => {
+  if (reasons.size > 1500) [...reasons.keys()].slice(0, 500).forEach((k) => reasons.delete(k));
+  reasons.set(id, list);
+};
+
+/**
+ * Why `post` was picked for this viewer: one or two short sentences, the
+ * strongest reason first. The same signals the score uses, said plainly.
+ */
+export function explainPick(post, { followingSet = new Set(), affinity = new Map(), interests = [] } = {}) {
+  const name = post.authorName ? `@${post.authorName}` : "this account";
+  const found = [];
+  if (followingSet.has(post.authorId)) found.push([20, `You follow ${name}.`]);
+  const topic = (post.topics || []).map((t) => interests.includes(t) && interestById(t)).find(Boolean);
+  if (topic) found.push([interestValue2(post, interests) + 1, `It's about ${topic.label}, one of your topics.`]);
+  const liked = interestValue(post, affinity);
+  if (liked >= 2) found.push([liked, `You often like or reply to ${name}'s posts.`]);
+  const vouched = endorsementValue(post);
+  if (vouched >= 3) found.push([vouched, "People have been saving and sharing it."]);
+  const ageHours = (Date.now() - tsMillis(post.createdAt)) / 3.6e6;
+  if (ageHours < 24) found.push([freshnessValue(post) * 0.6, "It's new on Mesh."]);
+  const out = found.sort((a, b) => b[0] - a[0]).slice(0, 2).map(([, why]) => why);
+  return out.length ? out : ["It's recent. For you shuffles a little each visit."];
+}
+
+/** The reasons kept for a post this visit, or null if it wasn't ranked. */
+export const whyPicked = (id) => reasons.get(id) || null;
+
+/** Keeps a reason for posts shown without ranking (For you set to Newest). */
+export const noteWhy = (id, list) => keepReasons(id, list);
+
 export function rankFeed(posts, ctx) {
   const pool = forViewer(posts, ctx);
+  for (const p of pool) keepReasons(p.id, explainPick(p, ctx));
   const scored = pool
     .map((p) => ({ post: p, score: scorePost(p, ctx) }))
     .sort((a, b) => b.score - a.score);

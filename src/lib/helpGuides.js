@@ -56,6 +56,17 @@ export const GUIDES = [
     keywords: ["sign up", "register", "join", "create account", "new account", "username"],
   },
   {
+    id: "what-you-see", topic: "start", title: "What decides what you see",
+    summary: "Home is the people you follow. For you and Flicks recommend, and say why.",
+    steps: [
+      "**Home** is the people you follow, newest first. It ends when you're caught up.",
+      "**For you** (in Search) and **Flicks** recommend posts. Tap ••• on one, then **Why am I seeing this?**",
+      "Rather not have picks? Switch For you to **Newest**.",
+    ],
+    go: { label: "Read How Mesh works", path: "/how-mesh-works" },
+    keywords: ["algorithm", "for you", "why am i seeing this", "recommendations", "ranking", "feed", "news", "bias", "newest"],
+  },
+  {
     id: "find-your-way", topic: "start", title: "Finding your way around",
     summary: "Where everything is, on a phone and on a computer.",
     steps: [
@@ -260,7 +271,7 @@ export const GUIDES = [
     summary: "How Mesh helps you put your phone down.",
     steps: [
       "Open the menu and tap **Brick mode**.",
-      "**Daily limits** set how long Home, Flicks and News get each day. When you reach one, that part locks until midnight.",
+      "**Daily limits** set how long your feed (Home, Search and Circles) and Flicks get each day. When you reach one, that part locks until midnight.",
       "Lowering a limit works straight away. Raising one takes 24 hours, so it can't be undone in a weak moment.",
       "**Brick me now** locks Mesh to messages, calls and News for a few hours or days, like exam week.",
       "**Scheduled times** lock it at the same times every week, say before 10am.",
