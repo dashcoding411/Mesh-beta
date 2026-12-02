@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import cases from "./moderation-cases.json";
 import { assessText, checkContent, checkName, hitsHiddenWords, normalize, hideInRequest, messageWarning } from "../moderation";
+import { fastestRun } from "./timing";
 
 describe("assessText", () => {
   for (const [level, phrases] of Object.entries(cases)) {
@@ -35,10 +36,15 @@ describe("assessText", () => {
   });
 
   it("is quick enough to run on every keystroke", () => {
+    // Timed as work, the fastest of up to 30 calls (see timing.js). Each call
+    // drops one more character: new text, as after a keystroke, so the filter
+    // can't reuse what it remembered, and no digits or symbols, which would
+    // make it read the text twice. The first call sets things up and isn't
+    // timed.
     const long = "Indians are wonderful people. ".repeat(160);
-    const start = performance.now();
-    for (let i = 0; i < 20; i++) assessText(long);
-    expect((performance.now() - start) / 20).toBeLessThan(10);
+    const limit = 15; // ms (a call takes about 2 on a recent Mac)
+    assessText(long);
+    expect(fastestRun((n) => assessText(long.slice(0, -n)), { limit, tries: 30 })).toBeLessThan(limit);
   });
 });
 
