@@ -16,10 +16,13 @@ import { EmptyState, ErrorState, Skeleton } from "../ui/States";
 
 const publishedAt = (s) => tsMillis(s.publishedAt) || tsMillis(s.createdAt);
 
+// The last list, so coming back to News shows it at once while it refreshes.
+let kept = null;
+
 export function NewsHome() {
-  const [items, setItems] = useState(null);
+  const [items, setItems] = useState(() => kept?.items ?? null);
   const [error, setError] = useState(false);
-  const [writer, setWriter] = useState(false);
+  const [writer, setWriter] = useState(() => kept?.writer ?? false);
   const [topic, setTopic] = useState("all");
 
   const load = useCallback(async () => {
@@ -29,7 +32,9 @@ export function NewsHome() {
         fetchNews("approved"),
         isNewsWriter().catch(() => false),
       ]);
-      setItems(published.sort((a, b) => publishedAt(b) - publishedAt(a)));
+      const sorted = published.sort((a, b) => publishedAt(b) - publishedAt(a));
+      kept = { items: sorted, writer: amWriter };
+      setItems(sorted);
       setWriter(amWriter);
     } catch (err) {
       console.error(err);

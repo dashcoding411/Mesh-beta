@@ -212,6 +212,10 @@ let lastTopic = "all";
 const ORDER_KEY = "mesh:foryou-order";
 const readOrder = () => { try { return localStorage.getItem(ORDER_KEY) === "newest" ? "newest" : "picked"; } catch { return "picked"; } };
 const NEWEST_WHY = ["For you is on Newest, so it's just the latest posts."];
+// For you as it was last shown, per topic and order, so coming back to
+// Search shows it at once while it refreshes.
+const lastShown = new Map();
+const shownKey = (topic, order) => `${me()}|${topic}|${order}`;
 
 // For you: posts picked for the viewer, as a mosaic ranked with the feed
 // ranker (Home only has the people they follow). Topic chips above it, the
@@ -224,13 +228,13 @@ function ForYou() {
   }, [interests]);
   const [chosen, setChosen] = useState(lastTopic);
   const topic = topics.includes(chosen) ? chosen : "all";
-  const [items, setItems] = useState(null);
+  const [items, setItems] = useState(() => lastShown.get(shownKey(topic, readOrder())) ?? null);
   const [error, setError] = useState(false);
   const runId = useRef(0);
   const [order, setOrderState] = useState(readOrder);
   const setOrder = (o) => {
     setOrderState(o);
-    setItems(null);
+    setItems(lastShown.get(shownKey(topic, o)) ?? null);
     try { localStorage.setItem(ORDER_KEY, o); } catch { /* storage blocked: it lasts this visit */ }
   };
 
@@ -243,14 +247,16 @@ function ForYou() {
       const ranked = order === "newest" ? latestFirst(pool, ctx) : rankFeed(pool, ctx);
       if (order === "newest") ranked.forEach((p) => noteWhy(p.id, NEWEST_WHY));
       if (id !== runId.current) return;
-      setItems(ranked.filter((p) => p.authorId !== me() && !hiddenAuthors.has(p.authorId)).slice(0, 30));
+      const list = ranked.filter((p) => p.authorId !== me() && !hiddenAuthors.has(p.authorId)).slice(0, 30);
+      lastShown.set(shownKey(topic, order), list);
+      setItems(list);
       setError(false);
     } catch { if (id === runId.current) setError(true); }
   }, [topic, order, following, hiddenAuthors, interests, hiddenWords, hideAi]);
 
   useEffect(() => { (async () => { await load(); })(); }, [load]);
 
-  const pick = (t) => { lastTopic = t; setChosen(t); setItems(null); setError(false); };
+  const pick = (t) => { lastTopic = t; setChosen(t); setItems(lastShown.get(shownKey(t, order)) ?? null); setError(false); };
 
   return (
     <section aria-labelledby="foryou-h" className="py-4">

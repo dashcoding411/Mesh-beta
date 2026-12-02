@@ -58,6 +58,15 @@ Composite indexes are declared in `firestore.indexes.json`.
   only for pipeline queries Mesh never runs, is swapped for a stub
   (`lib/re2jsStub.js`, aliased in `vite.config.js`); that saves about 140 kB
   on every load. Remove the alias if Mesh ever uses pipelines.
+- **Switching sections.** Pages load through `lazyPage` (`lib/lazyPage.js`):
+  the main sections download one at a time while the browser is idle after
+  Mesh opens (not with Data Saver or on 2G), and a page that has arrived
+  renders at once, so moving between Home, Messages, News and Circles never
+  blanks the screen. If one is still downloading, its header stays up.
+  News and For you show what they had last time while they refresh,
+  pictures already shown this visit don't shimmer again (`MediaImg`), and
+  list pages keep their scroll position (`places` in App.jsx; Home keeps
+  its own).
 - **Profile addresses.** Profiles live at `/@handle`. Handles of profiles
   read this session are cached, so links go straight there; an older
   `/u/<uid>` link resolves and swaps its address for the handle.

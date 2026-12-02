@@ -7,7 +7,8 @@ import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
   // ios/ holds a copy of the built site inside the iPhone app.
-  globalIgnores(['dist', 'ios', '**/.wrangler']),
+  // .claude holds Claude Code's worktrees: whole copies of the project.
+  globalIgnores(['dist', 'ios', '**/.wrangler', '.claude']),
   {
     files: ['**/*.{js,jsx}'],
     extends: [

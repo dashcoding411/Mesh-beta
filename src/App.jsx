@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazyPage, preloadWhenIdle } from "./lib/lazyPage";
 import { onAuthStateChanged } from "firebase/auth";
 import { auth, releaseAppCheck } from "./firebase";
 import { finishGoogleDirect, googleReturning, lostSession, noteSignedIn, restoreSession, syncVerifiedToken } from "./lib/auth";
@@ -43,33 +44,37 @@ import LockScreen from "./components/LockScreen";
 import ErrorBoundary from "./components/ErrorBoundary";
 import HomeHeader from "./components/shell/HomeHeader";
 
-// Route-level code splitting; only the shell and home feed are in the entry chunk.
-const named = (load, name) => lazy(() => load().then((m) => ({ default: m[name] })));
-const Flicks = lazy(() => import("./components/Flicks"));
-const FlicksHome = lazy(() => import("./components/FlicksHome"));
-const Search = lazy(() => import("./components/Search"));
-const News = lazy(() => import("./components/News"));
-const Circles = lazy(() => import("./components/Circles"));
-const GatheringPage = lazy(() => import("./components/GatheringPage"));
-const Messages = lazy(() => import("./components/Messages"));
-const Profile = lazy(() => import("./components/Profile"));
-const Settings = lazy(() => import("./components/Settings"));
-const BrickSettings = lazy(() => import("./components/BrickSettings"));
-const Notifications = lazy(() => import("./components/Notifications"));
-const Leaderboard = lazy(() => import("./components/Leaderboard"));
-const PublicGathering = lazy(() => import("./components/PublicGathering"));
-const Legal = lazy(() => import("./components/Legal"));
-const Moderation = lazy(() => import("./components/Moderation"));
-const StoryArchive = lazy(() => import("./components/StoryArchive"));
-const AdsManager = lazy(() => import("./components/AdsManager"));
+// Route-level code splitting; only the shell and home feed are in the entry
+// chunk. The main sections download in the background once Mesh is idle
+// (preloadWhenIdle below), so opening one is instant.
+const named = (load, name) => lazyPage(() => load().then((m) => ({ default: m[name] })));
+const Flicks = lazyPage(() => import("./components/Flicks"));
+const FlicksHome = lazyPage(() => import("./components/FlicksHome"));
+const Search = lazyPage(() => import("./components/Search"));
+const News = lazyPage(() => import("./components/News"));
+const Circles = lazyPage(() => import("./components/Circles"));
+const GatheringPage = lazyPage(() => import("./components/GatheringPage"));
+const Messages = lazyPage(() => import("./components/Messages"));
+const Profile = lazyPage(() => import("./components/Profile"));
+const Settings = lazyPage(() => import("./components/Settings"));
+const BrickSettings = lazyPage(() => import("./components/BrickSettings"));
+const Notifications = lazyPage(() => import("./components/Notifications"));
+const Leaderboard = lazyPage(() => import("./components/Leaderboard"));
+const PublicGathering = lazyPage(() => import("./components/PublicGathering"));
+const Legal = lazyPage(() => import("./components/Legal"));
+const Moderation = lazyPage(() => import("./components/Moderation"));
+const StoryArchive = lazyPage(() => import("./components/StoryArchive"));
+const AdsManager = lazyPage(() => import("./components/AdsManager"));
 const AgeGate = lazy(() => import("./components/AgeGate"));
-const ParentalControls = lazy(() => import("./components/ParentalControls"));
-const NotFound = lazy(() => import("./components/NotFound"));
+const ParentalControls = lazyPage(() => import("./components/ParentalControls"));
+const NotFound = lazyPage(() => import("./components/NotFound"));
 
 // Who you follow, from this device's copy while it still matches the count
 // on your profile (it can run to hundreds of reads), and from the database
 // at least once a day.
 const FOLLOWING_FRESH_MS = 86400000;
+// How far down each list page was, for coming back to it (path -> scrollTop).
+const places = new Map();
 async function followingFor(uid, copy, profileP) {
   const key = `mesh:following-at:${uid}`;
   let at = 0;
@@ -88,16 +93,16 @@ const NEEDS_CONTACT = new Set([
   "echo stories", "reply to gatherings", "post in gatherings", "start a circle", "plan a gathering",
 ]);
 const WelcomeLazy = lazy(loadWelcome);
-const WhatsOn = lazy(() => import("./components/WhatsOn"));
-const Help = lazy(() => import("./components/Help"));
-const HowMeshWorks = lazy(() => import("./components/HowMeshWorks"));
-const WeekRecap = lazy(() => import("./components/WeekRecap"));
-const StaffStats = lazy(() => import("./components/StaffStats"));
-const Rolls = lazy(() => import("./components/rolls/Rolls"));
-const UserProfile = lazy(() => import("./components/UserProfile"));
-const PostViewer = lazy(() => import("./components/PostViewer"));
-const Watch = lazy(() => import("./components/Watch"));
-const Composer = lazy(() => import("./components/Composer"));
+const WhatsOn = lazyPage(() => import("./components/WhatsOn"));
+const Help = lazyPage(() => import("./components/Help"));
+const HowMeshWorks = lazyPage(() => import("./components/HowMeshWorks"));
+const WeekRecap = lazyPage(() => import("./components/WeekRecap"));
+const StaffStats = lazyPage(() => import("./components/StaffStats"));
+const Rolls = lazyPage(() => import("./components/rolls/Rolls"));
+const UserProfile = lazyPage(() => import("./components/UserProfile"));
+const PostViewer = lazyPage(() => import("./components/PostViewer"));
+const Watch = lazyPage(() => import("./components/Watch"));
+const Composer = lazyPage(() => import("./components/Composer"));
 // Only signed-out visitors and new accounts need these, so they stay out of
 // the first download.
 const AuthPage = lazy(() => import("./components/AuthPage"));
@@ -491,6 +496,36 @@ export default function App() {
   useEffect(() => { if (signedIn) recordActivity({ createdAt: joinedAt }).catch(() => {}); }, [signedIn, joinedAt]);
   // Viewer lists on your own stories go once they're 48 hours old.
   useEffect(() => { if (signedIn) tidyStoryViewers().catch(() => {}); }, [signedIn]);
+  // The main sections download in the background once Mesh is idle, so
+  // opening one is instant instead of a blank moment.
+  useEffect(() => {
+    if (!authReady || workAccount) return undefined;
+    return preloadWhenIdle(signedIn
+      ? [Search, News, Circles, Messages, FlicksHome, Notifications, Profile, Rolls]
+      : [Search, News, Circles, FlicksHome, WhatsOn]);
+  }, [authReady, signedIn, workAccount]);
+  // List pages keep their place: leaving one remembers how far down it was,
+  // and coming back puts it there again. (Home also keeps its own.)
+  const placeKey = page.tab === "home" && !page.id && !page.gatheringId && !overlay ? `${loc.path}?${loc.query}` : null;
+  useEffect(() => {
+    const main = document.getElementById("mesh-main");
+    if (!placeKey || !main) return undefined;
+    const save = (e) => {
+      if (e.target instanceof Element && e.target.matches("[data-scroll]") && main.contains(e.target)) places.set(placeKey, e.target.scrollTop);
+    };
+    document.addEventListener("scroll", save, true);
+    const want = places.get(placeKey) || 0;
+    let frame = 0;
+    let tries = 0;
+    // Once the page is tall enough (content may still be arriving).
+    const restore = () => {
+      const el = main.querySelector("[data-scroll]");
+      if (el && el.scrollHeight - el.clientHeight >= want) { el.scrollTop = want; return; }
+      if (++tries < 45) frame = requestAnimationFrame(restore);
+    };
+    if (want) frame = requestAnimationFrame(restore);
+    return () => { document.removeEventListener("scroll", save, true); cancelAnimationFrame(frame); };
+  }, [placeKey]);
 
   const firstVisitPage = !welcomed && page.tab === "home" && page.section === "foryou" && !page.notFound && !overlay;
   const welcomePage = () => {
@@ -624,7 +659,12 @@ export default function App() {
           <SuspensionBanner profile={profile} />
           {/* A page that crashes says so here, and the menus keep working. */}
           <ErrorBoundary page resetKey={loc.path}>
-            <Suspense fallback={<Loading label="Loading" />}>{content}</Suspense>
+            {/* If a page's code is still downloading, its header stays up. */}
+            <Suspense fallback={page.tab === "home" && !page.id && !page.gatheringId
+              ? <><HomeHeader section={page.section} /><Loading label="Loading" /></>
+              : <Loading label="Loading" />}>
+              {content}
+            </Suspense>
           </ErrorBoundary>
         </main>
 
