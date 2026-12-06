@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ExternalLink as ExternalIcon, TriangleAlert } from "lucide-react";
-import { EXTERNAL_LINK_EVENT } from "../../lib/links";
+import { EXTERNAL_LINK_EVENT } from "@/lib/links";
 import Dialog from "./Dialog";
 import Button from "./Button";
 

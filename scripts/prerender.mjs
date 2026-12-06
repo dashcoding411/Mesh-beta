@@ -74,9 +74,9 @@ async function drawPages() {
   });
   try {
     const [{ default: Welcome }, { Splash }, { HowMeshWorksBody }] = await Promise.all([
-      vite.ssrLoadModule("/src/components/Welcome.jsx"),
+      vite.ssrLoadModule("/src/features/onboarding/Welcome.jsx"),
       vite.ssrLoadModule("/src/components/ui/LogoMark.jsx"),
-      vite.ssrLoadModule("/src/components/HowMeshWorks.jsx"),
+      vite.ssrLoadModule("/src/features/help/HowMeshWorks.jsx"),
     ]);
     // One pass, so the two logos get different gradient ids (see LogoMark).
     const html = renderToStaticMarkup(h(Fragment, null,

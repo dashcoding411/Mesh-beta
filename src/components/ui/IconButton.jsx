@@ -1,5 +1,5 @@
 import { forwardRef } from "react";
-import { compact } from "../../lib/format";
+import { compact } from "@/lib/format";
 
 // `label` is required. Hit area is at least 44px (WCAG 2.5.5); `count` is
 // included in the accessible name.

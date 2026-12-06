@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { MapPin, Search } from "lucide-react";
-import { Input } from "./ui/Field";
-import { Spinner } from "./ui/States";
+import { Input } from "@/components/ui/Field";
+import { Spinner } from "@/components/ui/States";
 
 const MAX = 60;
 

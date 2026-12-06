@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useMediaSrc } from "../../lib/media";
+import { useMediaSrc } from "@/lib/media";
 
 // Falls back to initials on missing or broken photos. alt="" because the name is always adjacent.
 // Colour is derived from the name; white text meets 4.5:1 on each.

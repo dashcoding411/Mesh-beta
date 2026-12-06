@@ -1,7 +1,7 @@
 import { Fragment } from "react";
-import { navigate } from "../../lib/router";
-import { openUserProfile, uidForUsername } from "../../lib/db";
-import { followLink } from "../../lib/links";
+import { navigate } from "@/lib/router";
+import { openUserProfile, uidForUsername } from "@/data";
+import { followLink } from "@/lib/links";
 
 // URLs (http(s) or www.), #tags and @handles only; no HTML or markdown.
 // Lookbehinds keep emails from matching as handles and entities as tags.
@@ -45,7 +45,7 @@ export function LinkedText({ text, className = "" }) {
 
 // Tags link to Search; handles to the profile (or Search if unknown).
 // External links go through the leave-Mesh dialog with rel="ugc nofollow noopener".
-// `plainLinks`: links from a new account (lib/fresh.js) show as plain text.
+// `plainLinks`: links from a new account (lib/safety/fresh.js) show as plain text.
 export default function RichText({ text, className = "", highlight, as: Tag = "p", plainLinks = false }) {
   if (!text) return null;
   const parts = tokenize(text);

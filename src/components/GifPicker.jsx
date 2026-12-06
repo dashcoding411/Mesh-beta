@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Search as SearchIcon } from "lucide-react";
-import { searchGifs } from "../lib/gifs";
-import { setConsent, readConsent, useConsent } from "../lib/consent";
-import Button from "./ui/Button";
-import { isUnder18 } from "../lib/db";
-import { useShell } from "./shell/ShellContext";
-import Dialog from "./ui/Dialog";
-import { Input } from "./ui/Field";
-import { Skeleton, EmptyState } from "./ui/States";
+import { searchGifs } from "@/lib/gifs";
+import { setConsent, readConsent, useConsent } from "@/lib/consent";
+import Button from "@/components/ui/Button";
+import { isUnder18 } from "@/data";
+import { useShell } from "@/app/shell/ShellContext";
+import Dialog from "@/components/ui/Dialog";
+import { Input } from "@/components/ui/Field";
+import { Skeleton, EmptyState } from "@/components/ui/States";
 
 // GIFs load from GIPHY, so they wait for a yes in the cookie choices.
 const allowGiphy = () => setConsent({ ...(readConsent() || {}), giphy: true });

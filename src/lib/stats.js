@@ -47,7 +47,7 @@ export function signupsByDay(createdMs, now = Date.now(), days = 30) {
 
 /**
  * Possible fake crowds: posts that got at least `min` likes, comments or
- * reposts from accounts under a week old (lib/fresh.js) within `windowMs`.
+ * reposts from accounts under a week old (lib/safety/fresh.js) within `windowMs`.
  * `records` are [{ postId, kind, at }]. Busiest first, each with its busiest
  * window: { postId, count, kinds: { like: n, … }, from, to }.
  */

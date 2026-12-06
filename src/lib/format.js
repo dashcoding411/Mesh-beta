@@ -1,4 +1,4 @@
-import { tsMillis } from "./db";
+import { tsMillis } from "@/data";
 
 const toDate = (t) => new Date(typeof t === "number" ? t : tsMillis(t) || Date.now());
 

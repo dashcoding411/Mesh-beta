@@ -1,4 +1,4 @@
-import { isCloudMedia, uploadMedia } from "./data/uploads.js";
+import { isCloudMedia, uploadMedia } from "@/data/uploads.js";
 
 /** Length of a local video file in seconds, or 0 if the browser can't tell. */
 export function readDuration(file) {

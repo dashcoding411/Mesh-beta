@@ -5,8 +5,8 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { collection, documentId, getDocs, limit, query, where } from "firebase/firestore";
-import { db } from "../firebase";
-import { fetchProfile } from "./db";
+import { db } from "@/firebase";
+import { fetchProfile } from "@/data";
 import { badgesOf } from "./badges";
 
 const cards = new Map(); // uid -> { name, username, photoURL, badges } | null

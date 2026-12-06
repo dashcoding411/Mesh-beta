@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { Scale } from "lucide-react";
-import { submitAppeal } from "../lib/db";
-import { RULE_NAMES } from "../lib/moderation";
-import Dialog from "./ui/Dialog";
-import Button from "./ui/Button";
-import { Field, Textarea } from "./ui/Field";
-import { InlineMessage } from "./ui/States";
-import { useToast } from "./ui/toast-context";
+import { submitAppeal } from "@/data";
+import { RULE_NAMES } from "@/lib/safety/moderation";
+import Dialog from "@/components/ui/Dialog";
+import Button from "@/components/ui/Button";
+import { Field, Textarea } from "@/components/ui/Field";
+import { InlineMessage } from "@/components/ui/States";
+import { useToast } from "@/components/ui/toast-context";
 
 /** Ask a person to look again at something the hate filter blocked. */
 export default function AppealDialog({ block, onClose }) {

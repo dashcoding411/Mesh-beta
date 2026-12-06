@@ -6,7 +6,7 @@
 // Contacts' names, numbers and emails are never sent or stored; only the
 // accounts found are saved, privately, for suggestions.
 import { deleteDoc, doc, getDoc, serverTimestamp, setDoc } from "firebase/firestore";
-import { auth, db } from "../firebase";
+import { auth, db } from "@/firebase";
 
 const NAMESPACE = "mesh-contact-v1:";
 export const MAX_IDENTIFIERS = 1500;

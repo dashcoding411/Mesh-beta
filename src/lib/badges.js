@@ -1,7 +1,7 @@
 // Profile badges. A few accounts have their own; everyone who joined during the
 // beta is a beta tester, and admins can award that (users/{uid}.badges) to
 // later testers.
-import { tsMillis } from "./db";
+import { tsMillis } from "@/data";
 
 export const BETA_ENDS = Date.parse("2026-10-02T00:00:00+10:00");
 

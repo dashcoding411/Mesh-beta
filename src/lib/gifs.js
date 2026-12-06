@@ -2,7 +2,7 @@
 // hidden. Search terms and IPs go to GIPHY (disclosed in the privacy policy),
 // and the picker must show GIPHY attribution.
 
-import { assessText } from "./moderation";
+import { assessText } from "@/lib/safety/moderation";
 
 const KEY = import.meta.env.VITE_GIPHY_API_KEY;
 export const gifsEnabled = !!KEY;

@@ -1,5 +1,5 @@
 import { BadgeCheck, Crown, FlaskConical, Gem, Sparkles } from "lucide-react";
-import { tickOf } from "../../lib/badges";
+import { tickOf } from "@/lib/badges";
 
 // Profile badges (see lib/badges.js), highest first: someone holding several
 // shows only the highest, so the founder is the Founder, not also a beta

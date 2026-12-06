@@ -1,4 +1,4 @@
-// The first-run tour (components/Tour.jsx) starts again on this event.
+// The first-run tour (features/onboarding/Tour.jsx) starts again on this event.
 import { navigate } from "./router";
 
 export const TOUR_EVENT = "mesh:tour";

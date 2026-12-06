@@ -1,4 +1,4 @@
-// The queue roll shots are saved through (lib/data/rolls.js), kept apart from
+// The queue roll shots are saved through (data/rolls.js), kept apart from
 // Firebase so it can be tested on its own.
 
 /**

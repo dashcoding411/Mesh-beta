@@ -2,7 +2,7 @@
 // and cleared on sign-out. Text and choices only; media isn't persisted.
 
 import { useCallback, useEffect, useRef } from "react";
-import { me } from "./db";
+import { me } from "@/data";
 
 const PREFIX = "mesh:draft:";
 const MAX_AGE = 7 * 24 * 60 * 60 * 1000;

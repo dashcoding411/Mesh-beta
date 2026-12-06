@@ -11,10 +11,10 @@
 import {
   fetchFeed, fetchGroups, fetchUpcomingPublicEvents, fetchNews, searchUsers, searchNames, fetchPopularProfiles,
   fetchAffinity, tsMillis, isHeld, me,
-} from "./db";
+} from "@/data";
 import { interestById, newsTopicById } from "./interests";
-import { assessText, hitsHiddenWords } from "./moderation";
-import { settled } from "./fresh";
+import { assessText, hitsHiddenWords } from "@/lib/safety/moderation";
+import { settled } from "@/lib/safety/fresh";
 
 const topicWords = (ids) => (ids || []).map((id) => interestById(id)?.label || "").join(" ");
 

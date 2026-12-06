@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ImageOff } from "lucide-react";
-import { useMediaSrc } from "../../lib/media";
+import { useMediaSrc } from "@/lib/media";
 
 // Pictures already shown this visit, which appear at once when a page comes
 // back instead of shimmering again.

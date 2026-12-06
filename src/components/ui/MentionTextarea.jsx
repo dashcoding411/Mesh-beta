@@ -1,10 +1,10 @@
 import { forwardRef, useEffect, useId, useRef, useState } from "react";
-import { fetchProfiles, searchNames, searchUsers, me } from "../../lib/db";
-import { useShell } from "../shell/ShellContext";
+import { fetchProfiles, searchNames, searchUsers, me } from "@/data";
+import { useShell } from "@/app/shell/ShellContext";
 import { Textarea } from "./Field";
 import Avatar from "./Avatar";
 import { VerifiedTick } from "./Badges";
-import { tickOf } from "../../lib/badges";
+import { tickOf } from "@/lib/badges";
 
 // The people you follow, read once per session the first time you type @
 // (up to 300), so they can be offered first.

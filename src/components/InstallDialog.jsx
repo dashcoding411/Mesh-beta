@@ -1,8 +1,8 @@
 import { Share, SquarePlus, Smartphone } from "lucide-react";
-import { installState, promptInstall } from "../lib/install";
-import Dialog from "./ui/Dialog";
-import Button from "./ui/Button";
-import { useToast } from "./ui/toast-context";
+import { installState, promptInstall } from "@/lib/install";
+import Dialog from "@/components/ui/Dialog";
+import Button from "@/components/ui/Button";
+import { useToast } from "@/components/ui/toast-context";
 
 /** How to put Mesh on your home screen: the browser's prompt, or Safari's Share menu on iPhone. */
 export default function InstallDialog({ onClose, reason }) {

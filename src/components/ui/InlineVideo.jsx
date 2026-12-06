@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Pause, Play, Volume2, VolumeX } from "lucide-react";
-import { autoplayAllowed, useAppearance } from "../../lib/appearance";
+import { autoplayAllowed, useAppearance } from "@/lib/appearance";
 
 // Muted, looping preview that plays only while visible. Leaving the viewport
 // unloads the source to free hardware decoders. `start`/`length` loop a

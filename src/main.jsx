@@ -4,15 +4,15 @@ import ReactDOM from "react-dom/client";
 import "@fontsource-variable/inter/wght.css";
 import "@fontsource-variable/plus-jakarta-sans/wght.css";
 // Applies appearance attributes before first render.
-import "./lib/appearance";
-import App from "./App.jsx";
-import ErrorBoundary from "./components/ErrorBoundary.jsx";
-import { ToastProvider } from "./components/ui/Toast.jsx";
-import { loadWelcome, opensOnWelcome } from "./lib/firstVisit";
-import { startNative, isNativeApp } from "./lib/native";
+import "@/lib/appearance";
+import App from "@/app/App.jsx";
+import ErrorBoundary from "@/app/ErrorBoundary.jsx";
+import { ToastProvider } from "@/components/ui/Toast.jsx";
+import { loadWelcome, opensOnWelcome } from "@/app/firstVisit";
+import { startNative, isNativeApp } from "@/lib/native";
 // Catches the browser's install prompt before anything else can miss it.
-import "./lib/install";
-import { registerServiceWorker } from "./lib/push";
+import "@/lib/install";
+import { registerServiceWorker } from "@/lib/push";
 import "./index.css";
 
 const start = () => ReactDOM.createRoot(document.getElementById("root")).render(

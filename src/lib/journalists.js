@@ -1,6 +1,6 @@
 // Journalist bylines, read once per session per writer.
 import { useEffect, useState } from "react";
-import { fetchJournalist, fetchStoriesBy } from "./db";
+import { fetchJournalist, fetchStoriesBy } from "@/data";
 
 const cards = new Map(); // uid -> Promise<journalist | null>
 

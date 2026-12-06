@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from "react";
 import { AlertTriangle, RotateCw } from "lucide-react";
-import { blockFor, RULE_NAMES } from "../../lib/moderation";
+import { blockFor, RULE_NAMES } from "@/lib/safety/moderation";
 import Button from "./Button";
 
 // Shared loading, empty and error states.
@@ -66,7 +66,7 @@ export function ErrorState({ title = "Something went wrong", body, onRetry, comp
 /** Inline form message with an icon, so colour isn't the only signal. */
 // A hate-filter block names its rule and can be appealed to a person, from
 // wherever the message shows.
-const AppealDialog = lazy(() => import("../AppealDialog"));
+const AppealDialog = lazy(() => import("@/components/AppealDialog"));
 
 export function InlineMessage({ tone = "error", children, id }) {
   const [appealing, setAppealing] = useState(false);

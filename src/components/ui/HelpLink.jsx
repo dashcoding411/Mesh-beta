@@ -1,7 +1,7 @@
 import { CircleHelp } from "lucide-react";
-import { navigate } from "../../lib/router";
+import { navigate } from "@/lib/router";
 
-/** A small link to a Help guide (lib/helpGuides.js), for pages that need a little explaining. */
+/** A small link to a Help guide (features/help/helpGuides.js), for pages that need a little explaining. */
 export default function HelpLink({ guide, children, className = "" }) {
   return (
     <button type="button" onClick={() => navigate(`/help/${guide}`)}

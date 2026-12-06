@@ -3,7 +3,7 @@
 // The rules language has no look-behind and no text normalisation, so the
 // server enforces only slurs that have no innocent meaning, with common
 // disguises (leetspeak digits, stretched letters, a censoring *). The fuller,
-// contextual checks live in src/lib/moderation.js and run in the app.
+// contextual checks live in src/lib/safety/moderation.js and run in the app.
 //
 // After changing a list: node scripts/rules-slur-regex.mjs, paste the output
 // into hateFree() in firestore.rules, then deploy the rules.

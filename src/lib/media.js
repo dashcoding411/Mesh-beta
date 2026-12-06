@@ -5,7 +5,7 @@
 
 import { useEffect, useState } from "react";
 import { addDoc, collection, doc, getDoc, serverTimestamp, writeBatch } from "firebase/firestore";
-import { db, auth } from "../firebase";
+import { db, auth } from "@/firebase";
 
 export const INLINE_PREFIX = "mesh-media:";
 const MAX_DATA_CHARS = 900_000; // base64 chars; also enforced by the rules

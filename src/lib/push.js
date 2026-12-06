@@ -5,7 +5,7 @@
 // really happened before sending. Reminders (a roll developing, a gathering
 // starting) are set with the Worker and sent on a timer.
 
-import { auth } from "../firebase";
+import { auth } from "@/firebase";
 import { isIOS, isStandalone } from "./install";
 
 // The public half of Mesh's VAPID key; the private half is a Worker secret.

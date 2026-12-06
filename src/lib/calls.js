@@ -11,10 +11,10 @@
 import {
   addDoc, collection, deleteDoc, doc, getDocs, limit, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where,
 } from "firebase/firestore";
-import { db } from "../firebase";
-import { sendMessage } from "./db";
+import { db } from "@/firebase";
+import { sendMessage } from "@/data";
 import { pushCall } from "./push";
-import { pickCamera } from "./cameras";
+import { pickCamera } from "@/lib/camera/cameras";
 import { formatDuration } from "./format";
 
 export const RING_MS = 45_000;

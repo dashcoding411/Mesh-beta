@@ -3,7 +3,7 @@ import {
   browserLocalPersistence, browserPopupRedirectResolver, browserSessionPersistence, indexedDBLocalPersistence, initializeAuth,
 } from "firebase/auth";
 import { initializeFirestore } from "firebase/firestore";
-import { isNativeApp } from "./lib/native";
+import { isNativeApp } from "@/lib/native";
 
 // Where Google and Apple sign-in run. On joinmesh.social it should be the
 // site itself: Safari blocks the cross-site storage the firebaseapp.com

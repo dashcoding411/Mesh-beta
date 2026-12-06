@@ -1,6 +1,6 @@
 // Time on Mesh, kept on this device only: seconds per local day while Mesh is
 // open, visible and signed in. It feeds "Your week on Mesh" and is never
-// uploaded. Brick limits are metered separately (lib/useBrick.js).
+// uploaded. Brick limits are metered separately (lib/hooks/useBrick.js).
 import { useEffect } from "react";
 
 const KEY = (uid) => `mesh:time:${uid}`;

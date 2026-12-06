@@ -1,5 +1,5 @@
 // Authentication helpers: providers, persistence, recovery, error mapping.
-import { auth, homeScreenIOS, sameSiteAuth, storedSignInAtStart } from "../firebase";
+import { auth, homeScreenIOS, sameSiteAuth, storedSignInAtStart } from "@/firebase";
 import { isIOS, isStandalone } from "./install";
 import { googleAnswer } from "./googleAnswer";
 import { clearSnapshots } from "./snapshot";

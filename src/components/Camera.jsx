@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, CameraOff, Images, QrCode, SwitchCamera, X } from "lucide-react";
-import { useCamera } from "../lib/useCamera";
-import { motionReduced } from "../lib/appearance";
-import { formatDuration } from "../lib/format";
-import Button from "./ui/Button";
-import { Spinner } from "./ui/States";
+import { useCamera } from "@/lib/hooks/useCamera";
+import { motionReduced } from "@/lib/appearance";
+import { formatDuration } from "@/lib/format";
+import Button from "@/components/ui/Button";
+import { Spinner } from "@/components/ui/States";
 import PhotoEditor from "./PhotoEditor";
-import { useFocusTrap } from "../lib/useFocusTrap";
-import { meshLink, qrReader } from "../lib/qr";
-import { navigate } from "../lib/router";
+import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
+import { meshLink, qrReader } from "@/lib/camera/qr";
+import { navigate } from "@/lib/router";
 
 const HOLD_MS = 280; // a press longer than this records
 const MAX_VIDEO_S = 60;
@@ -124,7 +124,7 @@ export default function Camera({ onClose, onDone, onLibrary, onCapture, actions,
     ctx.drawImage(el, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, canvas.width, canvas.height);
     if (!motionReduced()) { setFlash(true); setTimeout(() => setFlash(false), 180); }
     canvas.toBlob((blob) => {
-      // Emptied straight away: Safari frees canvas memory slowly (see lib/digicam.js).
+      // Emptied straight away: Safari frees canvas memory slowly (see lib/camera/digicam.js).
       canvas.width = canvas.height = 0;
       if (!blob) { setNotice("That photo couldn't be saved. Try again."); return; }
       const file = new File([blob], `mesh-${Date.now()}.jpg`, { type: "image/jpeg" });

@@ -1,8 +1,8 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Type, SlidersHorizontal, Sticker, Trash2, RotateCw, Check } from "lucide-react";
-import { gifsEnabled } from "../lib/gifs";
-import Button from "./ui/Button";
-import { Spinner } from "./ui/States";
+import { gifsEnabled } from "@/lib/gifs";
+import Button from "@/components/ui/Button";
+import { Spinner } from "@/components/ui/States";
 
 const GifPicker = lazy(() => import("./GifPicker"));
 

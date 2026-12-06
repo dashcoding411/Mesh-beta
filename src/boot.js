@@ -2,7 +2,7 @@
 // there by vite.config.js (it isn't part of the app's bundle). The HTML
 // arrives holding both the welcome page and the loading logo. This picks the
 // logo unless the app is about to open on the welcome page (the same call as
-// opensOnWelcome in lib/firstVisit.js), and applies a saved theme and text
+// opensOnWelcome in app/firstVisit.js), and applies a saved theme and text
 // size (lib/appearance.js), so nothing flashes before the app starts.
 (function () {
   const root = document.documentElement;

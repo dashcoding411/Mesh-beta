@@ -6,7 +6,7 @@
 // and authors you interact with; the topics you picked; and how new it is.
 // How long anyone watched never counts: optimising for watch time is how
 // feeds learn to hook people. The code is public, and the How Mesh works
-// page says the same in plain words (components/HowMeshWorks.jsx).
+// page says the same in plain words (features/help/HowMeshWorks.jsx).
 //
 // Each post's score is divided by its length in minutes, so formats of very
 // different lengths compete fairly, and FORMAT_FLOORS gives each format a
@@ -15,10 +15,10 @@
 // of them hold a post for review. Every ranked post keeps a plain-words
 // reason for being there ("Why am I seeing this?", explainPick).
 
-import { tsMillis, isHeld } from "./db";
+import { tsMillis, isHeld } from "@/data";
 import { interestById } from "./interests";
-import { assessText, hitsHiddenWords } from "./moderation";
-import { crowdCopies, recommendable, settled } from "./fresh";
+import { assessText, hitsHiddenWords } from "@/lib/safety/moderation";
+import { crowdCopies, recommendable, settled } from "@/lib/safety/fresh";
 
 const textOf = (p) => `${p.title || ""}\n${p.text || ""}\n${p.poll ? p.poll.options.join("\n") : ""}`;
 const verdicts = new Map(); // post id + text length -> "ok" | "quoted" | "borderline" | "block"
@@ -78,7 +78,7 @@ function socialValue(post, followingSet) {
 }
 
 // Endorsement: saves and sends weigh more than likes. Those from accounts
-// under a week old count a quarter (lib/fresh.js), so new accounts can't lift a post.
+// under a week old count a quarter (lib/safety/fresh.js), so new accounts can't lift a post.
 function endorsementValue(post) {
   return (
     Math.log2(1 + settled(post.likeCount, post.freshLikes)) * 0.9 +
@@ -142,7 +142,7 @@ const BORDERLINE_GAP = 8;
 
 // Borderline posts are never recommended to non-followers, nor are fresh
 // ones no established account has engaged with yet, nor a fresh farm's
-// copies of one script (lib/fresh.js).
+// copies of one script (lib/safety/fresh.js).
 function forViewer(posts, ctx) {
   const copies = crowdCopies(posts);
   return screenForViewer(posts, ctx).filter((p) => p.authorId === ctx.myUid || ctx.followingSet?.has(p.authorId)

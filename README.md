@@ -11,7 +11,7 @@ read. Firestore runs in `australia-southeast1`.
 
 ## Getting started
 
-Requires Node 20.19+.
+Requires Node 20.19 or newer (22 in CI and `.nvmrc`).
 
 ```bash
 npm install
@@ -73,31 +73,54 @@ the provider's dashboard. Never put a provider's account secret key here.
 
 ```
 src/
-  App.jsx             shell, routing, route-level code splitting
-  firebase.js         Firebase app, App Check, Auth, Firestore; lazy Storage
-  components/         screens; larger ones have folders (chat, circle, news, post, shell)
-    ui/               design-system primitives
-  lib/
-    db.js             data-layer entry point (re-exports lib/data/*)
-    data/             Firestore access by domain
-    algorithm.js      feed order and ranking
-    moderation.js     content filter
-    brick.js          brick mode policy engine (mirrors the rules)
-    calls.js          WebRTC call sessions
-    __tests__/        unit and contract tests
-  legal/              policy documents as data
-scripts/              build and maintenance scripts
-firestore.rules       security rules
-firestore.indexes.json
-docs/architecture.md  design notes per subsystem
+  main.jsx              entry: mounts the app (index.html loads it)
+  boot.js               tiny classic script inlined into the HTML, runs before first paint
+  firebase.js           Firebase app, App Check, Auth, Firestore; lazy Storage
+  app/                  the shell around every page
+    App.jsx             session, layout and overlays
+    PageContent.jsx     which page an address shows
+    pages.js            every page, loaded on demand (code splitting + preloading)
+    pageMeta.js         page titles, account-only pages, Brick mode sections
+    shell/              sidebar, bottom bar, header, drawer, shell context
+  features/             one folder per part of Mesh, holding its screens and
+                        the logic only it uses: ads, auth, brick, circles,
+                        composer, feed, flicks, gatherings, help, messages,
+                        moderation, news, notifications, onboarding, people,
+                        posts, profile, rolls, search, settings, stories
+  components/           components shared by several features
+    ui/                 design-system primitives (Button, Dialog, Tabs, …)
+  data/                 Firestore access by domain; index.js re-exports it all
+  lib/                  logic shared across features and the data layer
+    camera/             camera, film look (digicam), flash timing, QR
+    hooks/              shared React hooks
+    safety/             content filter, fake-crowd checks, image checks, age rules
+  legal/                policy documents as data
+  __tests__/            unit and contract tests
+scripts/                build and maintenance scripts
+cloudflare/             Workers: media (R2), edge (link previews, SEO), push
+firestore.rules         security rules
+docs/architecture.md    design notes per subsystem
 ```
+
+Conventions:
+
+- **Imports.** `@/` is `src/` (set in `vite.config.js`; `jsconfig.json` tells
+  editors). Files in the same folder import each other with `./`; anything
+  else uses `@/`, so moving a file never means counting `../`.
+- **Where things go.** A screen or helper used by one feature lives in that
+  feature's folder. Used by several, it moves up to `components/` (UI) or
+  `lib/` (logic). The data layer only imports from `lib/`, never from
+  features.
+- **Files.** Components are `PascalCase.jsx`; hooks are `useThing.js` (or
+  `.jsx` if they return elements); everything else is `camelCase.js`. JSX
+  only appears in `.jsx` files.
 
 ## Architecture
 
 - **Rules are authoritative.** Every invariant the UI relies on (ownership,
   denormalised names and photos, counters, rate limits, visibility, brick mode
   locks) is enforced in `firestore.rules`. Client checks exist for UX only.
-- **Contract tests** (`src/lib/__tests__/contracts.test.js`) fail when shared
+- **Contract tests** (`src/__tests__/contracts.test.js`) fail when shared
   lists or shapes drift between the client and the rules.
 - **List queries** must be provable by the rules statically, so post queries
   always constrain `visibility` or `authorId`.

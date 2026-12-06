@@ -56,7 +56,11 @@ export default defineConfig({
   plugins: [react(), licenses(), early()],
   resolve: {
     // Firestore's regex engine for pipeline queries, which Mesh doesn't use.
-    alias: [{ find: /^re2js$/, replacement: fileURLToPath(new URL("./src/lib/re2jsStub.js", import.meta.url)) }],
+    alias: [
+      // "@/features/rolls/Rolls" is src/features/rolls/Rolls.jsx (jsconfig.json tells editors the same).
+      { find: /^@\//, replacement: `${fileURLToPath(new URL("./src/", import.meta.url))}` },
+      { find: /^re2js$/, replacement: fileURLToPath(new URL("./src/lib/re2jsStub.js", import.meta.url)) },
+    ],
   },
   build: {
     // The Firebase chunk (~430 kB) can't be split safely; see manualChunks. The

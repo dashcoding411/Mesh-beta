@@ -38,7 +38,7 @@
 | `calls/{id}` | WebRTC signalling with `callerCandidates` / `calleeCandidates`; deleted after the call. |
 | `groups/{id}` | Circles. `members`, `joinRequests`, `guides/{id}/progress`. |
 | `events/{id}` | Gatherings. `rsvps`, `posts` (discussion), `photos` (from the start until 30 days on, by the host and people going), legacy `announcements`. |
-| `rolls/{id}` | Rolls (shared disposable cameras): `members`, `developAt`, `photoCount`. `photos` are unreadable until `developAt` (except by their author, for export and deletion); `shots/{uid}` counts each member's 27, tied to every photo by the rules. Images are digicam-graded on the device (`lib/digicam.js`) and stored on R2 under `r/{uid}/`. |
+| `rolls/{id}` | Rolls (shared disposable cameras): `members`, `developAt`, `photoCount`. `photos` are unreadable until `developAt` (except by their author, for export and deletion); `shots/{uid}` counts each member's 27, tied to every photo by the rules. Images are digicam-graded on the device (`lib/camera/digicam.js`) and stored on R2 under `r/{uid}/`. |
 | `activity/{uid}` | Staff stats: `lastActiveAt` and which of the first 60 days since `joinedAt` the account was used. One write a day per device; owner and staff only. |
 | `news/{id}` | Stories as parallel block arrays plus `script`. `revisions`, `presence`, `updates` (live blog), `correctionRequests`. `newsWriters/{uid}` lists writers and holds their bylines. |
 | `locks/{uid}`, `usage/{uid}_{year}-{day}`, `familyLinks/{teenUid}`, `brickStats/{uid}` | Brick mode. |
@@ -58,7 +58,7 @@ Composite indexes are declared in `firestore.indexes.json`.
   only for pipeline queries Mesh never runs, is swapped for a stub
   (`lib/re2jsStub.js`, aliased in `vite.config.js`); that saves about 140 kB
   on every load. Remove the alias if Mesh ever uses pipelines.
-- **Switching sections.** Pages load through `lazyPage` (`lib/lazyPage.js`):
+- **Switching sections.** Pages load through `lazyPage` (`app/lazyPage.js`):
   the main sections download one at a time while the browser is idle after
   Mesh opens (not with Data Saver or on 2G), and a page that has arrived
   renders at once, so moving between Home, Messages, News and Circles never
@@ -70,7 +70,7 @@ Composite indexes are declared in `firestore.indexes.json`.
 - **Profile addresses.** Profiles live at `/@handle`. Handles of profiles
   read this session are cached, so links go straight there; an older
   `/u/<uid>` link resolves and swaps its address for the handle.
-- **Own profile.** `myProfile()` (`lib/data/users.js`) keeps the signed-in
+- **Own profile.** `myProfile()` (`data/users.js`) keeps the signed-in
   profile current with one snapshot listener instead of a read per write.
 - **Opening quickly** (`lib/snapshot.js`). The signed-in account (profile,
   settings, who you follow, block and mute) and the top of Home (topic
@@ -144,7 +144,7 @@ Composite indexes are declared in `firestore.indexes.json`.
   built file, for when a cache is holding something wrong under the current
   names.
 - **Before the app starts** (`src/boot.js`, `scripts/prerender.mjs`,
-  `lib/firstVisit.js`). The HTML arrives holding two things, drawn at build
+  `app/firstVisit.js`). The HTML arrives holding two things, drawn at build
   time from the app's own components so they can't drift from it: the welcome
   page and the loading logo. `boot.js`, a small classic script in `<head>`
   (the only one; `vite.config.js` emits it), runs before the first paint and
@@ -161,7 +161,7 @@ Composite indexes are declared in `firestore.indexes.json`.
   works before the app has loaded. Components drawn at build time (`Welcome`,
   `ui/LogoMark`, and what they import) must load without a browser; the build
   fails with the reason if one stops doing so.
-- **Crashes** (`components/ErrorBoundary.jsx`). An error while a page is
+- **Crashes** (`app/ErrorBoundary.jsx`). An error while a page is
   being drawn shows "Something went wrong" in that page's area, and the menus
   keep working; moving to another page clears it. One around the whole app
   offers a reload instead of leaving a blank page.
@@ -171,7 +171,7 @@ Composite indexes are declared in `firestore.indexes.json`.
 The composer works in steps for photos and videos (Strands are one step):
 first the media, then the details (caption, location, descriptions,
 topics, the AI label, who sees it), with the primary button bottom-right
-throughout. For a Still, the media step (`composer/PhotoStudio.jsx`) offers
+throughout. For a Still, the media step (`features/composer/PhotoStudio.jsx`) offers
 Camera, Library and From a roll; then a shape for the whole post
 (Original, 4:5 or 1:1, previewed exactly as the feed shows it: a carousel
 takes the first photo's shape, between 4:5 and 1.91:1), each photo placed
@@ -179,13 +179,13 @@ in the frame by dragging (or arrow keys), a filter per photo (the story
 filters, or one for all), the photo editor for text and tone, and the
 ordered strip: numbered, the first marked Cover, reordered by holding and
 dragging a thumbnail (a mouse just drags; arrow buttons for keyboards).
-`bakePhoto` (`lib/framing.js`) cuts each photo to the frame where it was
+`bakePhoto` (`features/composer/framing.js`) cuts each photo to the frame where it was
 placed and applies its filter before upload. On a phone, Camera opens the
 phone's own camera (`capture`): a full-quality photo or video with the
 phone's processing, rather than a frame from a live feed. There are no
 face or skin-smoothing filters, by design.
 
-For a Flick, the media step (`composer/VideoStudio.jsx`) is a player with
+For a Flick, the media step (`features/composer/VideoStudio.jsx`) is a player with
 its own controls (play, sound, scrubbing; the browser's are hidden) on a
 blurred copy of the video, and a strip of ten frames made on the device
 (`filmstrip` in `lib/videoFile.js`). Dragging along the strip chooses the
@@ -194,7 +194,7 @@ cover, the frame saved as `posterUrl`; for a long Flick it also places the
 limit (`MAX_VIDEO_BYTES`: the media Worker's 100 MB) is turned down when
 it's picked, not after it's uploaded. Posting a Flick doesn't wait: the
 composer closes, and the video, its cover and the post go up in the
-background (`lib/uploadJobs.js`), shown on a card with progress and time
+background (`features/composer/uploadJobs.js`), shown on a card with progress and time
 left (`UploadStatus.jsx`, under the header on a phone, bottom left on a
 computer). The card links to the Flick when it's live; if it fails, trying
 again starts from what's already uploaded, and cancelling stops the upload
@@ -202,16 +202,16 @@ and removes what went up. Closing the tab mid-upload asks first.
 
 Developed roll photos can be posted without saving them first: Pick photos
 to post on the roll (numbered in the order tapped, up to 10), or From a
-roll in the composer (`rolls/RollPicker.jsx`). Picking someone else's shot
+roll in the composer (`features/rolls/RollPicker.jsx`). Picking someone else's shot
 shows a reminder to check they're happy for it to be shared.
 
 On a phone, swiping left across Home opens the story camera
-(`lib/useSwipeLeft.js`; a camera slides in from the edge as the finger
+(`features/feed/useSwipeLeft.js`; a camera slides in from the edge as the finger
 moves). Swipes starting in anything that scrolls sideways, a control, or
 something marked `data-no-swipe` (the stories row) are left alone, and so
 is vertical scrolling. On feeds without the stories row, `StoryRail bare`
 provides just the camera and editor. The story camera (`scanCodes`) watches
-for QR codes and, for a Mesh link (`meshLink` in `lib/qr.js`: rolls,
+for QR codes and, for a Mesh link (`meshLink` in `lib/camera/qr.js`: rolls,
 profiles, posts, gatherings, circles, news, Brick groups, Mesh's own hosts
 only), shows a button to open it. The story and roll cameras ask for the
 camera's best resolution, up to 4K, since the photo is cropped from it.
@@ -231,7 +231,7 @@ where a thumb reaches. Tap for a photo; hold to record when video uploads are
 on. The photo is cropped to what the viewfinder showed. On phones, adding to
 your story opens the camera first, and the preview offers "Your story" (one
 tap) or "Post" (into the composer with the capture attached). The story
-camera and the roll camera share `lib/useCamera.js`: if asking with the
+camera and the roll camera share `lib/hooks/useCamera.js`: if asking with the
 microphone fails it asks for the camera alone (photos and silent video
 still work), it restarts a camera the phone ended while Mesh was in the
 background, the viewfinder is never hidden (iPhones may not play a hidden
@@ -304,7 +304,7 @@ message every 0.4 s and a follow or follow request every 0.5 s. Normal use
 doesn't meet them; scripts do. Likes aren't limited: each limit costs a write,
 likes are the most common action, and fresh accounts' likes barely count.
 
-Accounts under a week old also have daily caps (`dailyOk`, `lib/data/limits.js`):
+Accounts under a week old also have daily caps (`dailyOk`, `data/limits.js`):
 60 follows or follow requests and 20 new conversations in any 24 hours. Each
 kind keeps a window on rateLimits/{uid} (`followWin`/`followN`,
 `chatWin`/`chatN`) that moves by one in the same write, or restarts once a day
@@ -346,7 +346,7 @@ so the busy paths are kept small:
 
 Posting, commenting, stories, messages, new chats, follows, reposts, circles
 and gatherings need a confirmed email or a phone number (`verifiedContact`
-in the rules, `lib/verified.js`; Google and Apple sign-ins come confirmed).
+in the rules, `lib/safety/verified.js`; Google and Apple sign-ins come confirmed).
 Browsing, likes and reports don't. In the app, `needsAccount` opens
 `VerifyContact` for the reasons in `NEEDS_CONTACT` (App.jsx), which sends the
 link and refreshes the sign-in token once it's opened. Unconfirmed accounts
@@ -357,10 +357,10 @@ day (`copyClusters`) and 15 or more sign-ups within 10 minutes
 whatever they're on.
 
 A confirmed email at a throwaway inbox (`THROWAWAY_DOMAINS` in
-`lib/verified.js`, `throwawayEmail` in the rules; a test keeps the two lists
+`lib/safety/verified.js`, `throwawayEmail` in the rules; a test keeps the two lists
 the same) doesn't count as a confirmed contact, and sign-up refuses one.
 Privacy relays (Hide My Email, Firefox Relay, DuckDuckGo) are real inboxes
-and count. In ranking (`lib/fresh.js`), a fresh post reaches strangers only
+and count. In ranking (`lib/safety/fresh.js`), a fresh post reaches strangers only
 once an established account engages with it (fresh likes, comments, saves
 and reposts don't unlock it), and fresh posts that 3 or more fresh accounts
 made word for word (`crowdCopies`) never do.
@@ -470,7 +470,7 @@ profile theme.
   text, borders, field outlines and focus rings. Forced-colour modes keep focus
   and control edges.
 - **Keyboard.** A skip link, a visible focus ring, and shortcuts that pause
-  while typing or while a dialog is open. `ui/Dialog` and `lib/useFocusTrap`
+  while typing or while a dialog is open. `ui/Dialog` and `lib/hooks/useFocusTrap`
   keep Tab inside whatever layer is in front (profiles, posts, players,
   stories, calls, the camera, the tour) and return focus when it closes;
   sticky headers leave room (`scroll-pt`) so focus is never hidden under them.
@@ -558,7 +558,7 @@ slots, met progressively to avoid clustering. A diversity pass limits
 repeated authors and formats. Borderline content is never recommended to
 non-followers and is spaced apart; reports reduce reach.
 
-Fake crowds (`lib/fresh.js`): posts, likes, saves, sends, reposts, comments
+Fake crowds (`lib/safety/fresh.js`): posts, likes, saves, sends, reposts, comments
 and comment likes from low-trust accounts (under a week old, or without a
 confirmed email or phone) carry `fresh: true`, and each count has a twin
 (`freshLikes`, `freshSaves`, `freshSends`, `freshReposts`, `freshComments`;
@@ -593,7 +593,7 @@ readers, and the rules run the hate filter over them; the editor runs
 
 ## Rolls: saving, sharing and staying reliable
 
-- **Select photos** (`components/rolls/RollSelect.jsx`, `lib/rollExport.js`).
+- **Select photos** (`features/rolls/RollSelect.jsx`, `features/rolls/rollExport.js`).
   A developed roll has a select mode: tap photos (or Select all, which takes
   what the grid is showing: everyone's or one person's), then save, share or
   post. How photos leave depends on the device (`exportWays`): an iPhone only
@@ -624,7 +624,7 @@ readers, and the rules run the hate filter over them; the editor runs
   they delete their account (only the uploader can delete a file there): a
   known gap, see Limitations.
 
-- **Collages** (`components/rolls/Collage.jsx`, `lib/collage.js`). From the
+- **Collages** (`features/rolls/Collage.jsx`, `features/rolls/collageLayout.js`). From the
   select bar: a photo-booth strip (up to 4, in frames of one shape, cropped
   so the date stamp stays in the corner), a grid (up to 9, every photo whole)
   or a spread of prints (up to 6, tilted, on a cutting-mat grid), on light or
@@ -635,7 +635,7 @@ readers, and the rules run the hate filter over them; the editor runs
   share sheet only opens straight after a tap). Made on the device; nothing
   is uploaded.
 
-## Rolls camera (`components/rolls`, `lib/digicam.js`, `lib/shutter.js`)
+## Rolls camera (`components/rolls`, `lib/camera/digicam.js`, `lib/camera/shutter.js`)
 
 **Holding up through a night** (12 to 21 November 2026 fixes):
 
@@ -654,7 +654,7 @@ readers, and the rules run the hate filter over them; the editor runs
 - The camera's turn (`useTurn`) is read again 150 ms and 600 ms after the
   phone turns, since the angle and the window's size can arrive apart.
 
-**The flash** (`lib/flashSync.js`, 23 November 2026). A phone's torch takes
+**The flash** (`lib/camera/flashSync.js`, 23 November 2026). A phone's torch takes
 a moment to come on, the picture arrives a few frames late, and the exposure
 then settles, so a fixed wait sometimes caught the frame before the light.
 The shot now waits until the light shows in the picture (the brightness of a
@@ -686,7 +686,7 @@ shutter click, blades and "TAKEN". Zoom is a W/T rocker (held), a pinch, or
 holding + / -, all driving one slow motor toward a target (the whole 1x to
 3x range in about 3.6 s): it spins up over 0.3 s, eases off as it nears
 where it's going, and on letting go coasts a little and eases to a stop. The
-motor's sound (`whirr` in `lib/shutter.js`: a thin, high whine with soft
+motor's sound (`whirr` in `lib/camera/shutter.js`: a thin, high whine with soft
 gear ticks, nothing below about 700 Hz) is driven by the same speed every
 frame, so volume, pitch and ticking rise and fall with the movement; zooming
 out runs a little lower. A W–T bar shows while zooming. It paints the viewfinder and the
@@ -711,7 +711,7 @@ scanned roll, in soft clumps of two sizes, mostly brightness with a faint
 colour speckle, peaking in the mid-tones but running through shadows and
 sky; faint warm halation round the brightest spots (screened, so it can't
 pass white); and the date stamp. The stamp is LED seven-segment digits
-(`lib/stamp.js`, shared with the on-screen `SevenSeg` readouts and the story
+(`lib/camera/stamp.js`, shared with the on-screen `SevenSeg` readouts and the story
 sticker) drawn as light, like a film camera's date back: soft-edged, a hot
 amber core, a red-orange bleed and grain, screened on so it fades over a
 bright sky (`drawStamp`, built once per size and cached).
@@ -725,7 +725,7 @@ where there is one (Android) and otherwise jsQR, loaded only when the
 scanner opens (kept out of the preloaded chunks in `vite.config.js`).
 `rollIdFromLink` accepts only Mesh hosts and `/rolls/<id>`.
 
-## Help (`/help`, `lib/helpGuides.js`)
+## Help (`/help`, `features/help/helpGuides.js`)
 
 Plain-language guides for people of any technical experience, grouped by
 topic, each with numbered steps naming the buttons people see (in
@@ -747,7 +747,7 @@ play one at a time in a vertical player that starts at the one picked; every
 ten, a check-in card shows how many and for how long, and the feed ends rather
 than scrolling forever. Long Flicks open the full player: native controls, an
 ambient glow (a small blurred canvas copy of the current frame), chapters from
-`0:00 Title` lines in the description (`lib/chapters.js`), a speed picker, and
+`0:00 Title` lines in the description (`features/flicks/chapters.js`), a speed picker, and
 Up next (same creator, then shared topics, then newest, leaving out hidden
 posts, muted authors and, if the viewer hides them, AI posts). Autoplay is off
 unless the viewer turns it on, per device.
@@ -756,7 +756,7 @@ Videos carry a poster frame chosen when posting (`posterUrl`, the cover from
 the composer's frame strip), since phones show no frame for an unplayed video.
 Older videos fall back to a frame from the file.
 
-## Moderation (`lib/moderation.js`)
+## Moderation (`lib/safety/moderation.js`)
 
 Every hate-filter block names its rule (`RULE_NAMES`) and offers "Appeal to
 a person" wherever the message shows (`ui/States` InlineMessage looks the
@@ -773,7 +773,7 @@ folds such a message away in a message request (in the chat and the inbox
 preview) behind Show and Report.
 
 AI-generated pictures and videos aren't allowed; AI edits of real ones are,
-labelled "Edited with AI" (`aiGenerated`). `lib/aiMarkers.js` reads the
+labelled "Edited with AI" (`aiGenerated`). `lib/safety/aiMarkers.js` reads the
 file's own markers before upload: the IPTC/C2PA digital source type
 (`trainedAlgorithmicMedia` is refused, `compositeWithTrainedAlgorithmicMedia`
 and `algorithmicallyEnhanced` are labelled automatically) and Stable
@@ -812,7 +812,7 @@ or story) still shows. No welcome or interests picker. This is in the app;
 the rules still let staff accounts write like anyone else.
 
 Journalist applications (`journalistApplications/{uid}`, Settings > Become a
-journalist; `lib/data/applications.js`): name, outlet, region, experience,
+journalist; `data/applications.js`): name, outlet, region, experience,
 skills, degree, up to five links and up to three proof photos (small inline
 images in `proof/{1-3}`), private to the applicant and the news team. A yes
 writes `journalistChecks/{uid}` and `newsWriters/{uid}` in the same batch as
@@ -867,7 +867,7 @@ reads words only: nothing here can see a picture, or what's said in a video.
 A post that doesn't name the group, under a thread that doesn't either, reads
 as nothing. `moderation-real.json` holds real wording both ways.
 
-`lib/threadContext.js` reads a whole thread together, with rules and no AI
+`features/posts/threadContext.js` reads a whole thread together, with rules and no AI
 (nothing leaves the device). `readThread(post, comments)` starts from the word
 filter, then scores each comment: words long used against the group the post
 or thread names (`TROPES` in `threadWords.js`), doubting the person ("hope
@@ -895,7 +895,7 @@ that isn't about faith, any faith alike. A line like "Jesus loves you" is fine.
 The rules enforce the unambiguous slurs (`hateFree`); anything else needs the
 `sensitive` flag. The words in DMs aren't filtered.
 
-**Images** (`lib/imageCheck.js`): nudity, pornography and sexually suggestive
+**Images** (`lib/safety/imageCheck.js`): nudity, pornography and sexually suggestive
 images (photographed, drawn or AI) aren't allowed anywhere, messages included.
 With no server to scan uploads, every photo and video is classified on the
 uploader's device by NSFWJS (MobileNetV2, TensorFlow.js), loaded only when
@@ -904,7 +904,7 @@ soon as a file is chosen; `uploadMedia`, `uploadPhotos` and `sendPhotoMessage`
 check again and refuse (`UnsafeImageError`), failing closed if the check
 can't run. Videos are checked at five frames. A modified app could skip this,
 so admins' devices sweep recent public posts when they open Moderation
-(`lib/imageSweep.js`): confident detections (explicit score 0.7+) are hidden
+(`features/moderation/imageSweep.js`): confident detections (explicit score 0.7+) are hidden
 (`modStatus: "hidden"`) at once and everything flagged is listed for a
 decision. GIF search is limited to PG.
 
@@ -961,7 +961,7 @@ disconnection (`offerRev`, which the rules require to increment), within a
 25s budget. Only a follower sharing a 1:1 chat can ring someone.
 
 A TURN relay is needed across carrier-grade NAT (most mobile data); see the
-README configuration. Cameras are selected by label (`lib/cameras.js`) to
+README configuration. Cameras are selected by label (`lib/camera/cameras.js`) to
 avoid iPhone virtual multi-lens devices that default to the ultra-wide lens.
 
 ## Messaging
@@ -1065,7 +1065,7 @@ into paragraph blocks (`#` lines become headings). Each signed-in reader adds
 one read (`news/{id}/reads/{uid}` with `readCount`), shown only to the
 story's journalists on the story and the desk.
 
-The newsroom files stories like OneDrive (`news/Desk.jsx`, `lib/desk.js`):
+The newsroom files stories like OneDrive (`features/news/Desk.jsx`, `features/news/deskFolders.js`):
 folders and subfolders with breadcrumbs, list or grid, multi-select, drag and
 drop, Move to, rename, and My stories / Recent / Shared with me views. Folders
 live in `users/{uid}/private/desk`, so co-authors each file a shared story
@@ -1087,7 +1087,7 @@ likes are `comments/{id}/likes/{uid}` tied to `likeCount` with `lastLiker`. A
 comment can carry one photo (`image`: Cloud Storage or the author's own inline
 media) or a GIF.
 
-Sorting (`lib/commentTree.js`): comments the filter flags go below the rest in
+Sorting (`features/posts/commentTree.js`): comments the filter flags go below the rest in
 Best and Top, whatever their likes. Best (the default) is the lower bound of the
 Wilson score interval, as on Reddit. With likes and no downvotes, a comment's
 likes are weighed against the other people who commented after it, standing in

@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { Check, Sparkles } from "lucide-react";
-import { INTERESTS, MAX_INTERESTS, interestById } from "../lib/interests";
-import { saveMyInterests } from "../lib/db";
-import Dialog from "./ui/Dialog";
-import Button from "./ui/Button";
-import { useToast } from "./ui/toast-context";
+import { INTERESTS, MAX_INTERESTS, interestById } from "@/lib/interests";
+import { saveMyInterests } from "@/data";
+import Dialog from "@/components/ui/Dialog";
+import Button from "@/components/ui/Button";
+import { useToast } from "@/components/ui/toast-context";
 
 // Toggle chips (aria-pressed) with an optional max.
 export function InterestToggles({ value, onChange, max = MAX_INTERESTS, options = INTERESTS, label = "Interests" }) {

@@ -90,7 +90,7 @@ under Australian Privacy Principle 8, and the Privacy Policy says so.
 Birth year has moved to `users/{uid}/private/age`, readable only by its owner,
 settable once, and read there by the rules' age checks (`birthYearOf()`). An
 older profile is moved the next time its owner opens Mesh (`fetchOwnProfile`
-in `src/lib/data/users.js`), which also strips old `email` and `phone` fields.
+in `src/data/users.js`), which also strips old `email` and `phone` fields.
 Until then a dormant account's old fields stay readable by signed-in users
 (never by guests); staff can move a birth year across unchanged.
 
@@ -213,7 +213,7 @@ rules**, so a future change can't quietly reintroduce them.
   `termsVersion` on the user document. The security rules require
   `termsAcceptedAt == request.time`, so **consent cannot be backdated or
   forged by a client that skipped the checkbox**.
-- `POLICY_VERSION` in `src/lib/db.js` is the version stamp. Bump it when the
+- `POLICY_VERSION` in `src/data/index.js` is the version stamp. Bump it when the
   policies change materially; Account → Agreements then shows affected users
   that the terms have moved.
 

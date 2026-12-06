@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { ArrowLeft, HeartHandshake } from "lucide-react";
-import { reportContent, REPORT_REASONS } from "../lib/db";
-import Dialog from "./ui/Dialog";
-import Button from "./ui/Button";
-import { MenuItem, MenuGroup } from "./ui/Menu";
-import { Field, Textarea } from "./ui/Field";
-import { InlineMessage } from "./ui/States";
-import { useToast } from "./ui/toast-context";
+import { reportContent, REPORT_REASONS } from "@/data";
+import Dialog from "@/components/ui/Dialog";
+import Button from "@/components/ui/Button";
+import { MenuItem, MenuGroup } from "@/components/ui/Menu";
+import { Field, Textarea } from "@/components/ui/Field";
+import { InlineMessage } from "@/components/ui/States";
+import { useToast } from "@/components/ui/toast-context";
 
 const NOUN = { post: "post", comment: "comment", message: "message", user: "account" };
 
