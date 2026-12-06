@@ -671,11 +671,12 @@ function softSmall(canvas, factor) {
  * a camera that sends less) is enlarged smoothly and sharpened back, so
  * every photo is full size with the grain on a clean picture. `flash` is
  * whether the flash lit it: the compact's look with it, film's without.
+ * `mono` makes it black and white, date stamp and all.
  * Every canvas it makes is emptied once it's done with: Safari only frees
  * canvas memory slowly, and a run of shots could use up what it allows,
  * after which drawing fails.
  */
-export async function developFrame(source, crop, { flash = true, mirrored = false, date = new Date() } = {}) {
+export async function developFrame(source, crop, { flash = true, mirrored = false, date = new Date(), mono = false } = {}) {
   const scale = OUTPUT_LONG_SIDE / Math.max(crop.w, crop.h);
   const width = Math.round(crop.w * scale);
   const height = Math.round(crop.h * scale);
@@ -724,12 +725,32 @@ export async function developFrame(source, crop, { flash = true, mirrored = fals
 
     const stamp = Math.round(height * 0.045);
     drawStamp(ctx, stampText(date), width - Math.round(width * 0.05), height - Math.round(height * 0.045), stamp);
+    if (mono) {
+      await breathe();
+      const done = ctx.getImageData(0, 0, width, height);
+      toMono(done.data);
+      ctx.putImageData(done, 0, 0);
+    }
 
     const blob = await new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Couldn't develop the photo"))), "image/jpeg", JPEG_QUALITY));
     return { blob, width, height };
   } finally {
     canvas.width = canvas.height = 0;
   }
+}
+
+/**
+ * Black-and-white film: the picture as panchromatic film sees it (a touch
+ * more red, like a yellow filter, so skies darken and skin stays smooth),
+ * with the extra contrast of a classic black-and-white film. The grain is
+ * already in the brightness.
+ */
+export function toMono(px) {
+  for (let i = 0; i < px.length; i += 4) {
+    const l = 0.34 * px[i] + 0.55 * px[i + 1] + 0.11 * px[i + 2];
+    px[i] = px[i + 1] = px[i + 2] = 128 + (l - 128) * 1.15;
+  }
+  return px;
 }
 
 /** The crop of a `vw` x `vh` frame that fills `aspect` (width / height), centred. */

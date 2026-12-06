@@ -11,6 +11,7 @@ import Button from "@/components/ui/Button";
 import Badge from "@/components/ui/Badge";
 import Dialog from "@/components/ui/Dialog";
 import { Field, Input } from "@/components/ui/Field";
+import Segmented from "@/components/ui/Segmented";
 import { ErrorState, Skeleton } from "@/components/ui/States";
 import { stampText, STAMP_COLOR } from "@/lib/camera/stamp";
 import SevenSeg from "./SevenSeg";
@@ -246,6 +247,7 @@ export function NewRollDialog({ onClose, onCreated, initialTitle = "" }) {
   const choices = developChoices(now);
   const [title, setTitle] = useState(initialTitle);
   const [developAt, setDevelopAt] = useState(choices[0]);
+  const [film, setFilm] = useState("colour");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -256,7 +258,7 @@ export function NewRollDialog({ onClose, onCreated, initialTitle = "" }) {
     if (checkName(name).error) return setError(checkName(name).error);
     setBusy(true);
     setError("");
-    try { onCreated(await createRoll({ title: name, developAt })); }
+    try { onCreated(await createRoll({ title: name, developAt, film })); }
     catch (err) {
       setError(err?.code === "permission-denied" ? "That wasn't accepted. Try another name." : "Couldn't start the roll. Check your connection.");
       setBusy(false);
@@ -284,6 +286,11 @@ export function NewRollDialog({ onClose, onCreated, initialTitle = "" }) {
             Everyone gets {SHOTS_PER_PERSON} shots until then. Nobody can see any photo before it develops, you included.
           </p>
         </fieldset>
+        <div>
+          <p id="film-label" className="mb-2 text-callout font-medium">Film</p>
+          <Segmented labelledBy="film-label" value={film} onChange={setFilm}
+            options={[{ id: "colour", label: "Colour" }, { id: "mono", label: "Black & white" }]} />
+        </div>
       </form>
     </Dialog>
   );

@@ -202,7 +202,9 @@ function Shooting({ roll, now, onChange, reload }) {
   return (
     <Frame title={roll.title} right={<RollMenu roll={roll} owner={owner} onChange={onChange} onDialog={setDialog} />}>
       <div className="text-center">
-        <p className="text-caption font-semibold uppercase tracking-wider text-fg-subtle">Develops {developLabel(at, now)}</p>
+        <p className="text-caption font-semibold uppercase tracking-wider text-fg-subtle">
+          Develops {developLabel(at, now)}{roll.film === "mono" ? " · Black & white" : ""}
+        </p>
         <h1 className="mt-1 font-display text-title-1">{roll.title}</h1>
         <p className="mt-1 text-callout text-fg-muted">in {countdownLabel(at, now)}</p>
       </div>

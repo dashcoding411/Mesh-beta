@@ -370,7 +370,7 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
     // The camera is ready again now. Developing is heavy, so shots take turns,
     // and each frame is let go of once it's done with (phones only have so
     // much memory for pictures, and a night of shots used to run out of it).
-    const look = { flash: fired, mirrored, date: new Date() };
+    const look = { flash: fired, mirrored, date: new Date(), mono: roll.film === "mono" };
     setDeveloping((n) => n + 1);
     developQueue.current = developQueue.current
       .then(backgroundTurn)
@@ -437,7 +437,8 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
     {/* Never hidden: iPhones may not play a hidden video, which then stays black.
         Its scale (zoom, and the mirror for a selfie) is set by paintZoom. */}
     <video ref={videoRef} autoPlay muted playsInline aria-hidden="true" style={turn ? { width: "100cqh", height: "100cqw" } : undefined}
-      className={`object-cover ${turn ? "absolute left-1/2 top-1/2 max-w-none" : "h-full w-full"} ${flash ? "[filter:contrast(1.05)_saturate(1.05)]" : "[filter:contrast(0.94)_saturate(0.9)_sepia(0.06)]"}`} />
+      className={`object-cover ${turn ? "absolute left-1/2 top-1/2 max-w-none" : "h-full w-full"} ${
+        roll.film === "mono" ? "[filter:grayscale(1)_contrast(1.08)]" : flash ? "[filter:contrast(1.05)_saturate(1.05)]" : "[filter:contrast(0.94)_saturate(0.9)_sepia(0.06)]"}`} />
     {status === "starting" && <span className="absolute inset-0 flex items-center justify-center" role="status" aria-label="Opening the camera"><Spinner /></span>}
     {(status === "denied" || status === "unavailable") && (
       <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-8 text-center">

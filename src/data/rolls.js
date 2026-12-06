@@ -84,7 +84,8 @@ export function rollIdFromLink(text, origin = window.location.origin) {
   return url.pathname.match(/^\/rolls\/([A-Za-z0-9_-]{6,64})\/?$/)?.[1] || null;
 }
 
-export async function createRoll({ title, developAt, gatheringId = "" }) {
+/** `film` is "colour" or "mono" (black and white), for every photo on the roll. */
+export async function createRoll({ title, developAt, gatheringId = "", film = "colour" }) {
   const profile = await myProfile();
   const ref_ = doc(collection(db, "rolls"));
   const roll = {
@@ -92,6 +93,7 @@ export async function createRoll({ title, developAt, gatheringId = "" }) {
     ownerId: me(),
     ownerName: profile?.username || "",
     gatheringId: gatheringId || "",
+    film: film === "mono" ? "mono" : "colour",
     members: [me()],
     open: true,
     photoCount: 0,

@@ -1841,7 +1841,9 @@ service cloud.firestore {
       allow get: if signedIn();
       allow list: if signedIn() && request.auth.uid in resource.data.members;
       allow create: if signedIn() && notSuspended()
-        && incomingData().keys().hasOnly(['title', 'ownerId', 'ownerName', 'gatheringId', 'members', 'open', 'photoCount', 'developAt', 'createdAt'])
+        && incomingData().keys().hasOnly(['title', 'ownerId', 'ownerName', 'gatheringId', 'film', 'members', 'open', 'photoCount', 'developAt', 'createdAt'])
+        // Colour or black-and-white film, chosen once (older apps leave it out: colour).
+        && (!('film' in incomingData()) || incomingData().film in ['colour', 'mono'])
         && incomingData().ownerId == request.auth.uid
         && isMyName(incomingData().ownerName)
         && rollTitleOk(incomingData().title)

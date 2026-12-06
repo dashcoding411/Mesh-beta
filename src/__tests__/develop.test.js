@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyTables, evenOut, frameStats, gradePixels, quietColour, rng, sharpen } from "@/lib/camera/digicam.js";
+import { applyTables, evenOut, frameStats, gradePixels, quietColour, rng, sharpen, toMono } from "@/lib/camera/digicam.js";
 
 // A test frame: `fill(x, y)` gives [r, g, b] for each pixel.
 function frame(w, h, fill) {
@@ -132,5 +132,21 @@ describe("cleaning a frame up", () => {
     const kept = gradePixels(px.slice(), soft, w, h, { flash: false, seed: 5, soften: 0 });
     const at = (a, x) => a[(2 * w + x) * 4 + 1];
     expect(at(kept, 10) - at(kept, 9)).toBeGreaterThan(at(softened, 10) - at(softened, 9));
+  });
+});
+
+describe("black-and-white film", () => {
+  it("leaves no colour, and keeps light things lighter than dark ones", () => {
+    const px = frame(3, 1, (x) => [[230, 210, 190], [40, 120, 200], [20, 20, 25]][x]);
+    toMono(px);
+    for (let i = 0; i < px.length; i += 4) expect(px[i]).toBe(px[i + 1]) && expect(px[i + 1]).toBe(px[i + 2]);
+    expect(px[0]).toBeGreaterThan(px[4]);
+    expect(px[4]).toBeGreaterThan(px[8]);
+  });
+
+  it("darkens a blue sky more than skin, like a yellow filter", () => {
+    const sky = toMono(frame(1, 1, () => [90, 150, 230]))[0];
+    const skin = toMono(frame(1, 1, () => [220, 170, 140]))[0];
+    expect(skin).toBeGreaterThan(sky);
   });
 });
