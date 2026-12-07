@@ -1,17 +1,18 @@
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { Clapperboard, Image, Type, Globe, Lock, ImagePlus, Upload, X, WandSparkles, Info, ChartBar, Tags, ChevronLeft, ChevronRight, MapPin, Camera as CameraIcon, Accessibility, Aperture } from "lucide-react";
+
+import {
+  Clapperboard, Image, Type, ImagePlus, Upload, X, WandSparkles, Info, ChartBar, Tags, ChevronLeft, ChevronRight, MapPin, Camera as CameraIcon, Accessibility, Aperture,
+} from "lucide-react";
 import { LIMITS, validateText, validateMediaFile } from "@/lib/validate";
 import { checkContent, markPosted } from "@/lib/safety/moderation";
 import {
-  uploadMedia, uploadPhotos, createPost, StorageUnavailableError, videoUploadsAvailable, screenPost, MAX_SLIDES,
-  circlePostVisibility, STRAND_MAX, LONG_VIDEO_SECONDS, MAX_VIDEO_BYTES, deleteCloudMedia, deleteInline,
+  uploadPhotos, createPost, StorageUnavailableError, videoUploadsAvailable, screenPost, MAX_SLIDES, circlePostVisibility, STRAND_MAX, LONG_VIDEO_SECONDS, MAX_VIDEO_BYTES, deleteCloudMedia, deleteInline,
 } from "@/data";
 import { formatDuration, relativeTime } from "@/lib/format";
 import { suggestTopics, MAX_POST_TOPICS, interestById } from "@/lib/interests";
 import { gifsEnabled } from "@/lib/gifs";
-import { captureFrame, readVideoInfo, uploadPoster } from "@/lib/videoFile";
-import { startUpload } from "./uploadJobs";
+import { captureFrame, readVideoInfo } from "@/lib/videoFile";
+import { postFlickInBackground } from "./postFlick";
 import { readDraft, useDraft } from "@/lib/drafts";
 import { cameraSupported } from "@/lib/camera/cameras";
 import { checkFile, warmUp, UNSAFE_PHOTO, UNSAFE_VIDEO, AI_GENERATED } from "@/lib/safety/imageCheck";
@@ -30,11 +31,12 @@ import { aiMarker } from "@/lib/safety/aiMarkers";
 import { imageSize } from "@/lib/media";
 import { bakePhoto, frameRatio } from "./framing";
 import { filterById } from "@/lib/storyCanvas";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
+
 import PhotoStudio from "./PhotoStudio";
 import VideoStudio from "./VideoStudio";
 import { InlineMessage } from "@/components/ui/States";
 import { useToast } from "@/components/ui/toast-context";
+import { EditorLayer, SourceTile, Visibility } from "./ComposerParts";
 
 const KINDS = [
   { id: "video", label: "Flick", icon: Clapperboard, media: "video" },
@@ -43,7 +45,6 @@ const KINDS = [
 ];
 
 const Camera = lazy(() => import("@/components/Camera"));
-const PhotoEditor = lazy(() => import("@/components/PhotoEditor"));
 const RollPhotoPicker = lazy(() => import("@/features/rolls/RollPicker").then((m) => ({ default: m.RollPhotoPicker })));
 
 // On a phone, "Camera" opens the phone's own camera app: a full-quality
@@ -332,13 +333,13 @@ export default function Composer({ onClose, onPosted, groupId, group, membership
     const fingerprint = `${title}|${text}|${alt}|${poll?.options.join("|") || ""}`;
     if (modNote && warned !== fingerprint) { setWarned(fingerprint); setNote(modNote); return; }
     if (spec.media === "video") return postFlick(clean, sensitive);
-    // Photos uploaded for a post that then isn't saved are removed again.
+    // Stills and Strands post here. Photos uploaded for a post that then
+    // isn't saved are removed again.
     let uploaded = [];
     try {
       let media = { url: "", path: "" };
       let slides = null;
-      let posterUrl = "";
-      let mediaType = file ? file.type : "";
+      let mediaType = "";
       if (spec.media === "image") {
         setProgress(0);
         // Each photo as framed and filtered here (features/composer/framing.js).
@@ -349,10 +350,6 @@ export default function Composer({ onClose, onPosted, groupId, group, membership
           .map((u, i) => ({ ...u, alt: photos[i].alt.trim().slice(0, LIMITS.alt) }));
         uploaded = slides.map((s) => s.url);
         media = slides[0];
-      } else if (file) {
-        setProgress(0);
-        media = await uploadMedia(file, setProgress);
-        posterUrl = await uploadPoster(file, long ? trailerStart || 1 : 0.5);
       }
       const post = await createPost({
         kind: kind === "video" ? (long ? "video" : "short") : kind,
@@ -361,7 +358,6 @@ export default function Composer({ onClose, onPosted, groupId, group, membership
         alt: slides ? slides[0].alt : "",
         mediaUrl: media.url,
         mediaPath: media.path,
-        posterUrl,
         mediaType,
         media: slides,
         location: spec.media ? location : "",
@@ -399,64 +395,33 @@ export default function Composer({ onClose, onPosted, groupId, group, membership
     }
   };
 
-  // Flicks upload in the background, the way TikTok and Instagram do it:
-  // the composer closes straight away and a card shows the progress, then
-  // links to the Flick (features/composer/UploadStatus.jsx). What's uploaded is
-  // kept between tries, and removed if the post is cancelled.
+  // Flicks post in the background (postFlick.ts): the composer closes
+  // straight away and a card shows the progress.
   const postFlick = (clean, sensitive) => {
-    const video = file;
-    const longFlick = long;
-    const coverAt = coverTime;
-    const fields = {
-      kind: longFlick ? "video" : "short",
-      text: clean,
-      title: longFlick ? title.trim() : "",
-      alt: "",
-      mediaType: video.type,
-      media: null,
-      location,
-      duration,
-      trailerStart: longFlick ? trailerStart : 0,
-      aiGenerated: ai || aiFound,
-      topics: shownTopics,
-      sensitive,
-      graphic,
-      poll: null,
-      gif: null,
-      groupId,
-      visibility: groupId ? circlePostVisibility(group, membership, { text: `${title}\n${clean}`, profile }) : minor ? "followers" : visibility,
-      circleTopic: groupId ? circleTopic : "",
-    };
-    let media = null;
-    let posterUrl = null;
-    const stopIfCancelled = (signal) => { if (signal.aborted) throw new DOMException("Upload cancelled", "AbortError"); };
-    startUpload({
-      label: longFlick ? "long Flick" : "Flick",
+    postFlickInBackground({
+      video: file,
+      coverAt: coverTime,
       cover: coverShot,
-      run: async (progress, signal) => {
-        try {
-          if (!media) media = await uploadMedia(video, (p) => progress(Math.round(p * 0.9)), "uploads", { signal });
-          stopIfCancelled(signal);
-          progress(92);
-          if (posterUrl === null) posterUrl = await uploadPoster(video, coverAt, { signal });
-          stopIfCancelled(signal);
-          progress(97);
-          const post = await createPost({ ...fields, mediaUrl: media.url, mediaPath: media.path, posterUrl });
-          markPosted("post", clean);
-          return post;
-        } catch (err) {
-          if (err?.name === "AbortError") throw err;
-          console.error(err);
-          throw new Error(err instanceof StorageUnavailableError || err?.name === "UnsafeImageError" || err?.name === "UploadError" || /very quickly/.test(err?.message || "")
-            ? err.message
-            : err?.code === "permission-denied"
-              ? "The server turned it down. Try again in a moment."
-              : "Check your connection and try again.");
-        }
-      },
-      cleanup: () => {
-        if (media) deleteCloudMedia(media.url).catch(() => {});
-        if (posterUrl) deleteCloudMedia(posterUrl).catch(() => {});
+      label: long ? "long Flick" : "Flick",
+      fields: {
+        kind: long ? "video" : "short",
+        text: clean,
+        title: long ? title.trim() : "",
+        alt: "",
+        mediaType: file.type,
+        media: null,
+        location,
+        duration,
+        trailerStart: long ? trailerStart : 0,
+        aiGenerated: ai || aiFound,
+        topics: shownTopics,
+        sensitive,
+        graphic,
+        poll: null,
+        gif: null,
+        groupId,
+        visibility: groupId ? circlePostVisibility(group, membership, { text: `${title}\n${clean}`, profile }) : minor ? "followers" : visibility,
+        circleTopic: groupId ? circleTopic : "",
       },
     });
     finishDraft();
@@ -824,69 +789,5 @@ export default function Composer({ onClose, onPosted, groupId, group, membership
         </Suspense>
       )}
     </Dialog>
-  );
-}
-
-// The photo editor (text, turning, brightness, contrast, saturation) over
-// everything, for one photo in the post.
-function EditorLayer({ file, onClose, onDone }) {
-  const trap = useFocusTrap();
-  useEffect(() => {
-    const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
-  return createPortal(
-    <div ref={trap} role="dialog" aria-modal="true" aria-label="Edit photo" className="fixed inset-0 z-[60] bg-black">
-      <Suspense fallback={null}>
-        <PhotoEditor file={file} backLabel="Cancel" actions={[{ id: "done", label: "Done", primary: true }]}
-          onBack={onClose} onDone={(_, f) => onDone(f)} />
-      </Suspense>
-    </div>,
-    document.body,
-  );
-}
-
-function Visibility({ value, onChange, locked }) {
-  const opts = [
-    { id: "public", label: "Everyone", icon: Globe },
-    { id: "followers", label: "Followers", icon: Lock },
-  ];
-  return (
-    <div role="radiogroup" aria-label="Who can see this" className="inline-flex rounded-control bg-surface-2 p-1">
-      {opts.map((o) => {
-        const on = value === o.id;
-        const Icon = o.icon;
-        return (
-          <button key={o.id} type="button" role="radio" aria-checked={on} disabled={locked && o.id === "public"}
-            onClick={() => onChange(o.id)}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
-                e.preventDefault();
-                if (!locked) onChange(o.id === "public" ? "followers" : "public");
-              }
-            }}
-            tabIndex={on ? 0 : -1}
-            className={`inline-flex min-h-9 items-center gap-1.5 rounded-[9px] px-3 text-caption font-semibold transition-colors disabled:opacity-40 ${
-              on ? "bg-surface-3 text-fg shadow-raised" : "text-fg-subtle hover:text-fg-muted"
-            }`}>
-            <Icon size={14} aria-hidden="true" /> {o.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-// A way to add media, in the empty media area.
-function SourceTile({ id, icon: Icon, label, onClick, primary = false, describedBy }) {
-  return (
-    <button id={id} type="button" onClick={onClick} aria-describedby={describedBy}
-      className={`press flex min-h-24 flex-col items-center justify-center gap-2 rounded-control px-2 py-4 text-callout font-semibold ${
-        primary ? "bg-accent text-white" : "bg-surface-2 text-fg hover:bg-surface-3"
-      }`}>
-      <Icon size={24} aria-hidden="true" />
-      {label}
-    </button>
   );
 }

@@ -7,7 +7,7 @@ import { clearAllDrafts } from "@/lib/drafts";
 import { LogoMark } from "@/components/ui/LogoMark";
 import Button from "@/components/ui/Button";
 import { useToast } from "@/components/ui/toast-context";
-import { BirthYearDialog, DeleteDialog } from "@/features/settings/Settings";
+import { BirthYearDialog, DeleteDialog } from "@/features/settings/AccountDialogs";
 import { BUSINESS } from "@/legal/business";
 
 /**

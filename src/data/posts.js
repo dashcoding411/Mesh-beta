@@ -42,6 +42,20 @@ export const POLL_DURATIONS = [
 
 export const MAX_SLIDES = 10;
 
+/**
+ * Creates a post. Media is already uploaded; `media` holds a Still's slides.
+ * @param {{
+ *   kind: string, text: string, title: string, alt: string,
+ *   mediaUrl: string, mediaPath: string, mediaType: string,
+ *   groupId?: string | null, visibility: string,
+ *   duration?: number, trailerStart?: number, aiGenerated?: boolean, topics?: string[],
+ *   poll?: { options: string[], hours: number } | null,
+ *   gif?: { url: string, width: number, height: number, title?: string } | null,
+ *   sensitive?: boolean, graphic?: boolean, circleTopic?: string,
+ *   media?: Array<{ url: string, path?: string, width?: number, height?: number, alt?: string }> | null,
+ *   location?: string, posterUrl?: string,
+ * }} post
+ */
 export async function createPost({
   kind, text, title, alt, mediaUrl, mediaPath, mediaType, groupId, visibility,
   duration = 0, trailerStart = 0, aiGenerated = false, topics = [], poll = null, gif = null, sensitive = false, graphic = false,
