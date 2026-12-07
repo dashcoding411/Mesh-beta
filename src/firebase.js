@@ -45,22 +45,22 @@ const APP_CHECK_PROVIDER = import.meta.env.VITE_APPCHECK_PROVIDER || "enterprise
 // approved websites, so the iPhone app skips it; that will use App Attest once
 // App Check is enforced.
 //
-// It starts a few seconds after Mesh is on screen (App.jsx), not as it
-// opens: while App Check runs, every sign-in and database request waits for
-// a reCAPTCHA token first, and loading reCAPTCHA takes a second or more
-// (several on a phone, and a Google sign-in in M.A.T.H could fail as a
-// network error waiting for it). App Check isn't enforced, so requests
-// before then are only counted as unverified. Before enforcing it, start it
-// earlier for the requests that need it.
+// It starts a few seconds after someone signed in has Mesh on screen
+// (App.jsx), and never on the sign-in pages: while App Check runs, every
+// sign-in and database request waits for a reCAPTCHA token first, and
+// loading reCAPTCHA takes a second or more (several in Safari and on a
+// phone, and a Google sign-in in M.A.T.H could fail as a network error
+// waiting for it). App Check isn't enforced, so requests before then are
+// only counted as unverified. Before enforcing it, start it earlier for the
+// requests that need it.
 let appCheckHeld = true;
 let appCheckStarted = false;
-/** Lets the security check start (once Mesh is on screen). */
+/** Lets the security check start (once a signed-in Mesh is on screen). */
 export function releaseAppCheck() {
   if (!appCheckHeld) return;
   appCheckHeld = false;
   startAppCheck();
 }
-setTimeout(releaseAppCheck, 30_000);
 async function startAppCheck() {
   if (appCheckHeld || appCheckStarted || !APP_CHECK_SITE_KEY || typeof window === "undefined" || isNativeApp) return;
   appCheckStarted = true;
@@ -109,14 +109,18 @@ const returningFromSignIn = (() => {
     return notes.length > 0;
   } catch { return false; }
 })();
-// In M.A.T.H, sign-ins are kept in local storage, not IndexedDB: on iPhones
-// a home-screen app's IndexedDB often stops answering after the app is left
-// and reopened (as on the trip to Google), and Firebase then waits on it
-// until sign-in fails as a network error. Elsewhere IndexedDB comes first.
+// Sign-ins are kept in local storage, which is where lib/auth.js puts every
+// new one (so all tabs share it). With IndexedDB first, as Firebase would
+// have it, Safari moved each sign-in between the two as it happened, and
+// IndexedDB is slow there. IndexedDB stays second so a sign-in an older
+// version saved there is still found, and moved. In M.A.T.H it isn't
+// touched at all: on iPhones a home-screen app's IndexedDB often stops
+// answering after the app is left and reopened (as on the trip to Google),
+// and Firebase then waits on it until sign-in fails as a network error.
 export const auth = initializeAuth(app, {
   persistence: homeScreenIOS
     ? [browserLocalPersistence, browserSessionPersistence]
-    : [indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence],
+    : [browserLocalPersistence, indexedDBLocalPersistence, browserSessionPersistence],
   ...(returningFromSignIn ? { popupRedirectResolver: browserPopupRedirectResolver } : {}),
 });
 // Auto-detected long polling for proxies that break streaming.

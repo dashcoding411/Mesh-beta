@@ -173,13 +173,6 @@ export default function App() {
   // Online status stays off this device's writes while it's hidden.
   useEffect(() => { setPresenceHidden(hideActive); }, [hideActive]);
 
-  // The security check starts once Mesh is on screen (firebase.js).
-  useEffect(() => {
-    if (!authReady) return undefined;
-    const t = setTimeout(releaseAppCheck, 3000);
-    return () => clearTimeout(t);
-  }, [authReady]);
-
   useEffect(() => {
     if (!signedOutWhy) return;
     toast({
@@ -194,6 +187,14 @@ export default function App() {
 
   const signedIn = !!(user && profile);
   const guest = authReady && !user;
+  // The security check starts once someone signed in has Mesh on screen
+  // (firebase.js). Never on the sign-in pages: while it runs, signing in
+  // waits for a reCAPTCHA token, which takes seconds in Safari.
+  useEffect(() => {
+    if (!authReady || !signedIn) return undefined;
+    const t = setTimeout(releaseAppCheck, 3000);
+    return () => clearTimeout(t);
+  }, [authReady, signedIn]);
   // Staff accounts are work accounts: Home is the moderation queue, there are
   // no feeds, Messages or discovery, and they don't post, like, follow or
   // message. The founder's own account is a personal one.
