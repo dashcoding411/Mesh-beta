@@ -4,27 +4,58 @@
 import { useSyncExternalStore } from "react";
 import { siteOrigin } from "./native";
 
-const listeners = new Set();
+/** Where the address points: a page, read from the path (matchPage). */
+export interface Page {
+  tab: "home" | "messages" | "account" | "auth" | "welcome";
+  section?: string;
+  view?: string;
+  id?: string | null;
+  gatheringId?: string;
+  groupId?: string;
+  profileTab?: string;
+  doc?: string;
+  mode?: string;
+  notFound?: boolean;
+}
+
+/** Something shown over the page (a profile, a post, the player), with its own address. */
+export interface Overlay {
+  overlay: "user" | "post" | "watch";
+  id?: string;
+  handle?: string;
+}
+
+/** The current address: path, query, and for an overlay, the page underneath. */
+export interface Location {
+  path: string;
+  query: URLSearchParams;
+  bg: string | null;
+}
+
+type HistoryState = { depth?: number; bg?: string } | null;
+
+const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 
 if (typeof window !== "undefined") window.addEventListener("popstate", emit);
 
-function subscribe(l) {
+function subscribe(l: () => void) {
   listeners.add(l);
   return () => listeners.delete(l);
 }
 
-const depth = () => window.history.state?.depth || 0;
+const historyState = (): HistoryState => window.history.state as HistoryState;
+const depth = () => historyState()?.depth || 0;
 
 /**
  * navigate("/messages")                       push a page
  * navigate("/@ana", { overlay: true })        push an overlay over the current page
  * navigate("/search?q=x", { replace: true })  update without a new history entry
  */
-export function navigate(to, { replace = false, overlay = false } = {}) {
+export function navigate(to: string, { replace = false, overlay = false }: { replace?: boolean; overlay?: boolean } = {}): void {
   const here = window.location.pathname + window.location.search;
   if (to === here && !overlay) return;
-    const bg = overlay ? window.history.state?.bg || here : null;
+  const bg = overlay ? historyState()?.bg || here : null;
   const state = { depth: replace ? depth() : depth() + 1, ...(bg ? { bg } : {}) };
   if (replace) window.history.replaceState(state, "", to);
   else window.history.pushState(state, "", to);
@@ -32,36 +63,38 @@ export function navigate(to, { replace = false, overlay = false } = {}) {
 }
 
 /** Swap the address for an equivalent one, keeping history state (overlay background, depth). */
-export function replacePath(to) {
+export function replacePath(to: string): void {
   window.history.replaceState(window.history.state, "", to);
   emit();
 }
 
 /** history.back() within the app, else navigate to `fallback`. */
-export function goBack(fallback = "/") {
+export function goBack(fallback = "/"): void {
   if (depth() > 0) window.history.back();
   else navigate(fallback, { replace: true });
 }
 
-let cache = { key: "", value: null };
+let cache: { key: string; value: Location | null } = { key: "", value: null };
 
-function read() {
+function read(): Location {
   const { pathname, search } = window.location;
-  const bg = window.history.state?.bg || null;
+  const bg = historyState()?.bg || null;
   const key = pathname + search + "|" + (bg || "");
   if (cache.key !== key) {
     cache = { key, value: { path: pathname, query: new URLSearchParams(search), bg } };
   }
-  return cache.value;
+  return cache.value as Location;
 }
 
-export function useLocation() {
+export function useLocation(): Location {
   return useSyncExternalStore(subscribe, read, read);
 }
 
 // Routes
 
-const OVERLAYS = [
+type Route<T> = [RegExp, (m: RegExpMatchArray) => T];
+
+const OVERLAYS: Route<Overlay>[] = [
   // Profiles are /@handle; /u/<uid> still works for older links.
   [/^\/@([a-z0-9_]{3,30})$/i, (m) => ({ overlay: "user", handle: m[1].toLowerCase() })],
   [/^\/u\/([^/]+)$/, (m) => ({ overlay: "user", id: decodeURIComponent(m[1]) })],
@@ -69,7 +102,7 @@ const OVERLAYS = [
   [/^\/watch\/([^/]+)$/, (m) => ({ overlay: "watch", id: decodeURIComponent(m[1]) })],
 ];
 
-const PAGES = [
+const PAGES: Route<Page>[] = [
   [/^\/$/, () => ({ tab: "home", section: "foryou" })],
   // Home shows the people you follow now; old Following links land there.
   [/^\/following$/, () => ({ tab: "home", section: "foryou" })],
@@ -104,7 +137,7 @@ const PAGES = [
   [/^\/(login|signup)$/, (m) => ({ tab: "auth", mode: m[1] })],
 ];
 
-export function matchPage(path) {
+export function matchPage(path: string): Page {
   for (const [re, make] of PAGES) {
     const m = path.match(re);
     if (m) return make(m);
@@ -112,7 +145,7 @@ export function matchPage(path) {
   return { tab: "home", section: "foryou", notFound: true };
 }
 
-export function matchOverlay(path) {
+export function matchOverlay(path: string): Overlay | null {
   for (const [re, make] of OVERLAYS) {
     const m = path.match(re);
     if (m) return make(m);
@@ -120,7 +153,7 @@ export function matchOverlay(path) {
   return null;
 }
 
-export function resolve(loc) {
+export function resolve(loc: Location): { page: Page; overlay: Overlay | null; bgQuery?: URLSearchParams } {
   const overlay = matchOverlay(loc.path);
   if (!overlay) return { page: matchPage(loc.path), overlay: null };
   const bgPath = (loc.bg || "/").split("?")[0];
@@ -128,7 +161,7 @@ export function resolve(loc) {
 }
 
 /** Log-in or sign-up URL that returns to the current page. */
-export function authPath(mode) {
+export function authPath(mode: "login" | "signup"): string {
   const { pathname, search } = window.location;
   if (/^\/(login|signup)$/.test(pathname)) return `/${mode}${search}`;
   const here = pathname + search;
@@ -136,7 +169,7 @@ export function authPath(mode) {
 }
 
 /** Where to land after signing in: `next` if it's a page on Mesh, else the current page. */
-export function afterAuthPath() {
+export function afterAuthPath(): string {
   const { pathname, search } = window.location;
   if (!/^\/(login|signup)$/.test(pathname)) return pathname + search;
   return safeNext(new URLSearchParams(search).get("next"));
@@ -146,7 +179,7 @@ export function afterAuthPath() {
  * A `next` path only if it stays on this site. Parsed as a URL, since
  * browsers read "/\evil.com" (and "//evil.com") as another site.
  */
-export function safeNext(next, origin = window.location.origin) {
+export function safeNext(next: string | null | undefined, origin: string = window.location.origin): string {
   if (!next || !next.startsWith("/") || /[\\\s]/.test(next)) return "/";
   try {
     const url = new URL(next, origin);
@@ -156,7 +189,7 @@ export function safeNext(next, origin = window.location.origin) {
   }
 }
 
-export function postUrl(post) {
+export function postUrl(post: string | { id: string }): string {
   const id = typeof post === "string" ? post : post.id;
   return `${siteOrigin()}/p/${encodeURIComponent(id)}`;
 }

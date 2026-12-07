@@ -16,7 +16,7 @@ import { dataUrlBlob, fetchInline, isInline } from "@/lib/media";
 import { forget, pushRollDeveloped, remind } from "@/lib/push.js";
 import { siteOrigin } from "@/lib/native.js";
 import { createQueue } from "@/lib/shotQueue.js";
-import { backgroundTurn } from "@/lib/camera/flashSync.js";
+import { backgroundTurn } from "@/lib/camera/flashSync";
 
 export const SHOTS_PER_PERSON = 27;
 export const MAX_MEMBERS = 50;

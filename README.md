@@ -23,12 +23,13 @@ npm run dev          # http://localhost:5173
 | `npm run dev` | Dev server with HMR |
 | `npm test` | Vitest (`npm run test:watch` to watch) |
 | `npm run lint` | ESLint |
+| `npm run typecheck` | TypeScript (strict for `.ts` / `.tsx` files) |
 | `npm run build` | Production build to `dist/`, then prerenders the policy pages and `sitemap.xml` |
-| `npm run check` | Lint, test and build; run before deploying |
+| `npm run check` | Lint, typecheck, test and build; run before deploying |
 | `node scripts/preview-prod.mjs` | Serves `dist/` on :4174 with the production headers (CSP etc.) |
 | `node scripts/rules-slur-regex.mjs` | Regenerates the `hateFree()` patterns in `firestore.rules` |
 
-CI (`.github/workflows/ci.yml`) runs lint, tests and build on push and PR.
+CI (`.github/workflows/ci.yml`) runs lint, typecheck, tests and build on push and PR.
 
 ## Configuration
 
@@ -113,7 +114,14 @@ Conventions:
   features.
 - **Files.** Components are `PascalCase.jsx`; hooks are `useThing.js` (or
   `.jsx` if they return elements); everything else is `camelCase.js`. JSX
-  only appears in `.jsx` files.
+  only appears in `.jsx` / `.tsx` files.
+- **TypeScript, adopted gradually.** New files, and files being reworked,
+  are TypeScript (`.ts` / `.tsx`) and checked strictly by `npm run typecheck`
+  (in CI too). The core is converted so far: routing, ranking, formatting,
+  validation, interests, drafts, saved copies, the upload queue, page
+  loading and the camera's stamp and flash timing. The remaining `.js` files
+  are read for their types but not checked (`checkJs: false` in
+  `tsconfig.json`), so converting one is a rename plus types.
 
 ## Architecture
 

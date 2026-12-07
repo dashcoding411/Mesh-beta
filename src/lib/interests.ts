@@ -34,7 +34,7 @@ export const INTERESTS = [
 ];
 
 export const INTEREST_IDS = INTERESTS.map((i) => i.id);
-export const interestById = (id) => INTERESTS.find((i) => i.id === id);
+export const interestById = (id: string) => INTERESTS.find((i) => i.id === id);
 export const MAX_POST_TOPICS = 3;
 export const MAX_INTERESTS = 12;
 
@@ -50,7 +50,7 @@ export const NEWS_TOPICS = [
   { id: "sport", label: "Sport", icon: Trophy },
   { id: "culture", label: "Culture", icon: Palette },
 ];
-export const newsTopicById = (id) => NEWS_TOPICS.find((t) => t.id === id);
+export const newsTopicById = (id: string) => NEWS_TOPICS.find((t) => t.id === id);
 
 // Keyword hints for topic detection. Each also matches plural and -ing/-ed forms.
 const HINTS = {
@@ -93,7 +93,7 @@ const PATTERNS = Object.fromEntries(Object.entries(HINTS).map(([id, words]) => [
 // A topic needs two signals: a hashtag, or more than one of its words (a clear
 // word plus at least a weak one). One word alone is too often a figure of
 // speech ("the internet is the greatest album"). Repeating a word doesn't count.
-export function suggestTopics(text) {
+export function suggestTopics(text: string | null | undefined): string[] {
   const t = String(text || "").toLowerCase();
   const scored = INTERESTS.map((i) => {
     const tagged = t.includes(`#${i.id}`) ? 4 : 0;

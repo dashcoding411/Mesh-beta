@@ -7,10 +7,10 @@ import { me } from "@/data";
 const PREFIX = "mesh:draft:";
 const MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 
-const keyFor = (scope) => `${PREFIX}${me() || "signed-out"}:${scope}`;
+const keyFor = (scope: string) => `${PREFIX}${me() || "signed-out"}:${scope}`;
 
 /** { data, at } or null. */
-export function readDraft(scope) {
+export function readDraft<T = Record<string, unknown>>(scope: string | null | undefined): { data: T; at: number } | null {
   if (!scope) return null;
   try {
     const saved = JSON.parse(localStorage.getItem(keyFor(scope)) || "null");
@@ -24,7 +24,7 @@ export function readDraft(scope) {
   }
 }
 
-export function writeDraft(scope, json) {
+export function writeDraft(scope: string | null | undefined, json: string): void {
   if (!scope) return;
   try {
     if (json) localStorage.setItem(keyFor(scope), `{"at":${Date.now()},"data":${json}}`);
@@ -40,10 +40,10 @@ export function clearAllDrafts() {
 }
 
 /** Debounced autosave of `data` (null clears). Returns `finish()` to call after a successful send. */
-export function useDraft(scope, data) {
+export function useDraft(scope: string, data: unknown): () => void {
   const json = data ? JSON.stringify(data) : "";
   const latest = useRef(json);
-  const finishedWith = useRef(null);
+  const finishedWith = useRef<string | null>(null);
 
   useEffect(() => {
     // Ignore the render that follows finish() with the just-sent text.

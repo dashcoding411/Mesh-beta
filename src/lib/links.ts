@@ -5,10 +5,10 @@ import { siteOrigin } from "./native";
 
 export const EXTERNAL_LINK_EVENT = "mesh:external-link";
 
-export function followLink(url, e) {
+export function followLink(url: string, e?: { preventDefault(): void; stopPropagation(): void }): void {
   e?.preventDefault();
   e?.stopPropagation();
-  let parsed;
+  let parsed: URL;
   try { parsed = new URL(url); } catch { return; }
   if (!/^https?:$/.test(parsed.protocol)) return;
   if (parsed.origin === window.location.origin || parsed.origin === siteOrigin()) {

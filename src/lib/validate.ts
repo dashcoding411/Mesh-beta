@@ -25,7 +25,7 @@ export const LIMITS = {
 
 const URL_ONLY_RE = /^https?:\/\/\S+\.\S+/;
 
-export function validateSources(raw) {
+export function validateSources(raw: unknown): { error: string } | { sources: string[] } {
   const sources = String(raw || "")
     .split(/\n+/)
     .map((s) => s.trim())
@@ -42,7 +42,7 @@ export function validateSources(raw) {
   return { sources };
 }
 
-export function validBirthYear(raw) {
+export function validBirthYear(raw: unknown): { error: string } | { year: number; borderline: boolean } {
   const y = Number(raw);
   const now = new Date().getFullYear();
   if (!Number.isInteger(y) || y < now - 120 || y > now) {
@@ -58,7 +58,7 @@ export function validBirthYear(raw) {
 
 const USERNAME_RE = /^[a-z0-9_]+$/;
 
-export function validateUsername(raw) {
+export function validateUsername(raw: unknown): { error: string } | { username: string } {
   const username = String(raw || "").trim().toLowerCase();
   if (username.length < LIMITS.username.min || username.length > LIMITS.username.max) {
     return { error: `Username must be ${LIMITS.username.min}–${LIMITS.username.max} characters.` };
@@ -69,13 +69,13 @@ export function validateUsername(raw) {
   return { username };
 }
 
-export function validateText(raw, max, label = "Text") {
+export function validateText(raw: unknown, max: number, label = "Text"): { error?: string; text?: string } {
   const text = String(raw || "").trim();
   if (text.length > max) return { error: `${label} is too long (max ${max} characters).` };
   return { text };
 }
 
-export function validateMediaFile(file, kind) {
+export function validateMediaFile(file: { type: string; size: number } | null | undefined, kind: "image" | "video"): { error?: string; ok?: true } {
   if (!file) return { error: "No file selected." };
   if (kind === "image") {
     if (!file.type.startsWith("image/")) return { error: "Please choose an image file." };
@@ -97,7 +97,7 @@ const COMMON_PASSWORDS = new Set([
 ]);
 
 /** A reason the password isn't good enough, or "". */
-export function passwordProblem(password, { username = "", email = "" } = {}) {
+export function passwordProblem(password: unknown, { username = "", email = "" }: { username?: string; email?: string } = {}): string {
   const p = String(password || "");
   // Matches the Firebase Auth password policy: 8+ with an uppercase letter, a number and a symbol.
   if (p.length < 8) return "Use at least 8 characters.";

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { centreCrop, digicamCurves, gradePixels, lensFringe, rng, softCopy } from "@/lib/camera/digicam.js";
-import { segmentsFor, stampLayout, stampText, stampWidth } from "@/lib/camera/stamp.js";
+import { segmentsFor, stampLayout, stampText, stampWidth } from "@/lib/camera/stamp";
 import { countdownLabel, developChoices, developLabel, isDeveloped, isMember, nextDevelopAt, rollIdFromLink } from "@/data/rolls.js";
 
 const at = (d, h, m = 0) => new Date(2026, 9, d, h, m).getTime();

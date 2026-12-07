@@ -9,15 +9,23 @@
 // While a shot is being timed, heavy background work (developing and checking
 // earlier shots) waits its turn, so the phone isn't too busy to watch the
 // light come on: that work runs on the same thread as the camera's timing.
-let hold = null;
+let hold: Promise<void> | null = null;
 let release = () => {};
 /** Holds background work back until the returned function is called. */
-export function holdBackground() {
-  if (!hold) hold = new Promise((resolve) => { release = () => { hold = null; resolve(); }; });
+export function holdBackground(): () => void {
+  if (!hold) hold = new Promise<void>((resolve) => { release = () => { hold = null; resolve(); }; });
   return () => release();
 }
 /** Resolves once no shot is being taken (straight away, usually). */
-export const backgroundTurn = () => hold || Promise.resolve();
+export const backgroundTurn = (): Promise<void> => hold || Promise.resolve();
+
+/** How a wait reads the camera: `read()` is the picture's brightness (0 to 255), `next()` resolves at the next frame. */
+export interface FrameSource {
+  read: () => number;
+  next: () => Promise<unknown>;
+  now?: () => number;
+  maxMs?: number;
+}
 
 /**
  * Waits for a flash to show in the picture: for its brightness (0 to 255,
@@ -27,7 +35,7 @@ export const backgroundTurn = () => hold || Promise.resolve();
  * whether the light was seen, and the brightness then, at the latest once
  * `maxMs` has passed.
  */
-export async function waitForLight({ before, read, next, now = () => performance.now(), maxMs = 1000, minMs = 80 }) {
+export async function waitForLight({ before, read, next, now = () => performance.now(), maxMs = 1000, minMs = 80 }: FrameSource & { before: number; minMs?: number }): Promise<{ lit: boolean; brightness: number }> {
   const start = now();
   const rise = Math.max(6, before * 0.12);
   const bright = before > 150;
@@ -63,7 +71,7 @@ export const BLACK = 4;
  * Waits (up to `maxMs`) for the picture not to be black, as when the camera
  * is only just sending frames again. Resolves to the brightness it got to.
  */
-export async function waitForPicture({ read, next, now = () => performance.now(), maxMs = 500 }) {
+export async function waitForPicture({ read, next, now = () => performance.now(), maxMs = 500 }: FrameSource): Promise<number> {
   const start = now();
   let brightness = read();
   while (brightness < BLACK && now() - start < maxMs) {
