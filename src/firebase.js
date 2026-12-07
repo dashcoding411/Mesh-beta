@@ -4,6 +4,7 @@ import {
 } from "firebase/auth";
 import { initializeFirestore } from "firebase/firestore";
 import { isNativeApp } from "@/lib/native";
+import { recaptchaReady } from "@/lib/recaptcha";
 
 // Where Google and Apple sign-in run. On joinmesh.social it should be the
 // site itself: Safari blocks the cross-site storage the firebaseapp.com
@@ -45,38 +46,58 @@ const APP_CHECK_PROVIDER = import.meta.env.VITE_APPCHECK_PROVIDER || "enterprise
 // approved websites, so the iPhone app skips it; that will use App Attest once
 // App Check is enforced.
 //
-// It starts a few seconds after someone signed in has Mesh on screen
-// (App.jsx), and never on the sign-in pages: while App Check runs, every
-// sign-in and database request waits for a reCAPTCHA token first, and
-// loading reCAPTCHA takes a second or more (several in Safari and on a
-// phone, and a Google sign-in in M.A.T.H could fail as a network error
-// waiting for it). App Check isn't enforced, so requests before then are
-// only counted as unverified. Before enforcing it, start it earlier for the
-// requests that need it.
-let appCheckHeld = true;
-let appCheckStarted = false;
-/** Lets the security check start (once a signed-in Mesh is on screen). */
-export function releaseAppCheck() {
-  if (!appCheckHeld) return;
-  appCheckHeld = false;
-  startAppCheck();
+// While App Check runs, every sign-in and database request waits for a
+// reCAPTCHA token first, and loading reCAPTCHA takes a second or more
+// (several in Safari and on a phone). So it starts a few seconds after Mesh
+// is on screen (App.jsx), and the moment a sign-in page opens, so its token
+// is ready by the time someone presses Log in (features/auth/AuthPage.jsx).
+//
+// Firebase loads reCAPTCHA with no time limit and no error handling: if the
+// script is blocked (a content blocker, a privacy setting, a bad
+// connection), every request waits on it forever. So Mesh loads it itself,
+// with a limit (lib/recaptcha.ts), and only turns App Check on once
+// reCAPTCHA is ready; if it never is, App Check stays off for the visit
+// rather than freezing Mesh.
+// App Check isn't enforced yet, so requests without a token still go
+// through (counted as unverified).
+/** @type {Promise<{ appCheck: import("firebase/app-check").AppCheck, getToken: typeof import("firebase/app-check").getToken } | null> | null} */
+let appCheckStarting = null;
+/**
+ * Lets the security check start: a few seconds after Mesh is on screen, or
+ * as a sign-in page opens. `warm` also fetches its first token straight
+ * away (the sign-in pages), so pressing Log in doesn't wait for one.
+ */
+export function releaseAppCheck({ warm = false } = {}) {
+  appCheckStarting ||= startAppCheck().catch((err) => {
+    console.warn("App Check is off for this visit:", err);
+    return null;
+  });
+  if (warm) appCheckStarting.then((started) => started?.getToken(started.appCheck).catch(() => {}));
 }
+
 async function startAppCheck() {
-  if (appCheckHeld || appCheckStarted || !APP_CHECK_SITE_KEY || typeof window === "undefined" || isNativeApp) return;
-  appCheckStarted = true;
+  if (!APP_CHECK_SITE_KEY || typeof window === "undefined" || isNativeApp) return null;
   // Local dev uses a registered debug token from .env.local (dev builds only).
   if (import.meta.env.DEV && import.meta.env.VITE_APPCHECK_DEBUG_TOKEN) {
     self.FIREBASE_APPCHECK_DEBUG_TOKEN = import.meta.env.VITE_APPCHECK_DEBUG_TOKEN;
   }
-  const { initializeAppCheck, ReCaptchaV3Provider, ReCaptchaEnterpriseProvider } = await import("firebase/app-check");
-  initializeAppCheck(app, {
-    provider: APP_CHECK_PROVIDER === "enterprise"
+  const enterprise = APP_CHECK_PROVIDER === "enterprise";
+  const [ready, { initializeAppCheck, getToken, ReCaptchaV3Provider, ReCaptchaEnterpriseProvider }] = await Promise.all([
+    recaptchaReady(enterprise),
+    import("firebase/app-check"),
+  ]);
+  if (!ready) {
+    console.warn("App Check is off for this visit: reCAPTCHA didn't load.");
+    return null;
+  }
+  const appCheck = initializeAppCheck(app, {
+    provider: enterprise
       ? new ReCaptchaEnterpriseProvider(APP_CHECK_SITE_KEY)
       : new ReCaptchaV3Provider(APP_CHECK_SITE_KEY),
     isTokenAutoRefreshEnabled: true,
   });
+  return { appCheck, getToken };
 }
-
 
 // Without a popup/redirect resolver here. Given one, Firebase loads Google's
 // sign-in frame and script on every page in Safari and on every phone, and

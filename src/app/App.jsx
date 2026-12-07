@@ -187,14 +187,13 @@ export default function App() {
 
   const signedIn = !!(user && profile);
   const guest = authReady && !user;
-  // The security check starts once someone signed in has Mesh on screen
-  // (firebase.js). Never on the sign-in pages: while it runs, signing in
-  // waits for a reCAPTCHA token, which takes seconds in Safari.
+  // The security check starts a few seconds after Mesh is on screen, for
+  // everyone (firebase.js); the sign-in pages start it as they open.
   useEffect(() => {
-    if (!authReady || !signedIn) return undefined;
+    if (!authReady) return undefined;
     const t = setTimeout(releaseAppCheck, 3000);
     return () => clearTimeout(t);
-  }, [authReady, signedIn]);
+  }, [authReady]);
   // Staff accounts are work accounts: Home is the moderation queue, there are
   // no feeds, Messages or discovery, and they don't post, like, follow or
   // message. The founder's own account is a personal one.

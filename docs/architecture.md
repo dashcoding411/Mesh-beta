@@ -81,7 +81,7 @@ Composite indexes are declared in `firestore.indexes.json`.
   without waiting for the four account reads or the feed queries, then
   replaces them with fresh data; a read that fails keeps the copy. The
   copies are deleted whenever nobody is signed in. App Check starts 3
-  seconds after a signed-in Mesh is on screen (see Cookies and storage).
+  seconds after Mesh is on screen (see Cookies and storage).
 - **Unexpected sign-outs.** `mesh:last-account` notes who last signed in
   here. Deliberate sign-outs and account deletions clear it first
   (`signOutHere`, `forgetAccount` in `lib/auth.js`), so if Mesh opens signed
@@ -281,11 +281,10 @@ string, the edge Worker forwards that to /login, and the app checks the
 state and nonce (`lib/googleAnswer.js`), clears the address and calls
 signInWithCredential before reading auth state, so it opens signed in.
 While it does, the loading screen says "Finishing sign-in with Google…",
-the security check (App Check's reCAPTCHA) hasn't started yet (it waits
-until someone is signed in with Mesh on screen; every sign-in request waits
-for a reCAPTCHA token once it runs, which took seconds in Safari, and a slow
-start fails the sign-in as a network error after a minute on phones), and
-after 20 seconds it gives up with `auth/timeout` rather than hang. Sign-ins
+the security check (App Check's reCAPTCHA) hasn't started yet (every
+sign-in request waits for a reCAPTCHA token once it runs, and a slow start
+fails the sign-in as a network error after a minute on phones), and after
+20 seconds it gives up with `auth/timeout` rather than hang. Sign-ins
 are kept in local storage first (IndexedDB stays second only to find ones an
 older version saved there): Safari's IndexedDB is slow, and with it first
 every sign-in moved storage as it happened. M.A.T.H doesn't touch IndexedDB
@@ -444,13 +443,18 @@ What each kind of record shows, and to whom:
   until the visitor picks "Allow all" or switches them on in "Choose";
   "Essential only" has the same weight. The choice is kept under
   `mesh:consent` and can be changed in Settings or from the Cookies policy.
-  App Check never runs in the iPhone app, and starts 3 seconds after a
-  signed-in Mesh is on screen, never on the sign-in pages: while it runs,
-  every sign-in and database request waits for a reCAPTCHA token, and
-  loading reCAPTCHA takes a second or more (several in Safari and on a
-  phone). Requests before then count as unverified, which is fine while
-  App Check isn't enforced; start it earlier before enforcing it. The
-  first-run tour waits until the banner is answered.
+  App Check never runs in the iPhone app. It starts 3 seconds after Mesh is
+  on screen, and the moment a sign-in page opens, which also fetches its
+  first token straight away, so it's ready before someone presses Log in:
+  while it runs, every sign-in and database request waits for a reCAPTCHA
+  token, and loading reCAPTCHA takes a second or more (several in Safari
+  and on a phone). Firebase loads reCAPTCHA with no time limit, so a
+  blocked script would leave every request waiting forever; Mesh loads it
+  itself (`src/lib/recaptcha.ts`, up to 10 seconds) and turns App Check on
+  only once it's ready, otherwise leaving it off for that visit. Requests
+  before then count as unverified, which is fine while App Check isn't
+  enforced; start it earlier before enforcing it. The first-run tour waits
+  until the banner is answered.
 - **Accepted exposure.** The Firebase web config and the TURN relay
   credentials are in the site's code by design (there's no server to hand out
   short-lived ones). App Check isn't enforced yet, so the rules are the only

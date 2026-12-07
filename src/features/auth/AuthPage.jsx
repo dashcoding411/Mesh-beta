@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { auth } from "@/firebase";
+import { auth, releaseAppCheck } from "@/firebase";
 import { signInWithPhoneNumber, RecaptchaVerifier, signOut } from "firebase/auth";
 import {
   signInEmail, signUpEmail, signInGoogle, signInApple, finishRedirect, redirectPending, takeSignInError,
@@ -62,6 +62,9 @@ function AppleMark() {
 // then your name, handle and birth year. `pendingUser` is signed in without a
 // profile (step two); `onCreated` runs once the profile exists.
 export default function AuthPage({ initialMode = "login", pendingUser: signedInUser = null, onCreated }) {
+  // The bot check gets its token while someone types, so pressing Log in
+  // doesn't wait for one (firebase.js).
+  useEffect(() => { releaseAppCheck({ warm: true }); }, []);
   const [mode, setMode] = useState(initialMode); // 'login' | 'signup'
   const [method, setMethod] = useState("email"); // 'email' | 'phone'
   const [email, setEmail] = useState("");
