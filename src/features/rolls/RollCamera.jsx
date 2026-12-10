@@ -2,13 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, CameraOff, SwitchCamera, Volume2, VolumeX, X, Zap, ZapOff } from "lucide-react";
 import { useCamera } from "@/lib/hooks/useCamera";
-import { centreCrop, developFrame } from "@/lib/camera/digicam";
-import { BLACK, backgroundTurn, holdBackground, waitForLight, waitForPicture } from "@/lib/camera/flashSync";
+import { centreCrop, OUTPUT_LONG_SIDE } from "@/lib/camera/digicam";
+import { BLACK, holdBackground, waitForLight, waitForPicture } from "@/lib/camera/flashSync";
 import { stampText, STAMP_COLOR } from "@/lib/camera/stamp";
 import SevenSeg from "./SevenSeg";
-import { SHOTS_PER_PERSON, developLabel, queueShot } from "@/data/rolls";
-import { tsMillis } from "@/data";
+import { SHOTS_PER_PERSON, developLabel, takeShot, tsMillis } from "@/data";
+import { holdReload } from "@/app/reload";
 import { shutterBuzz, shutterClick, startWhirr, wakeShutter } from "@/lib/camera/shutter";
+import { useBackToClose } from "@/lib/hooks/useBackToClose";
 import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
 import Button from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/States";
@@ -59,8 +60,11 @@ function useTurn() {
   return useMemo(() => state, [state.turn, state.w, state.h]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 // The most the camera offers, up to 4K: the 3:4 frame is cropped from it,
-// so more pixels in means a sharper photo out.
-const SIZE = { width: { ideal: 3840 }, height: { ideal: 2160 } };
+// so more pixels in means a sharper photo out. A phone without much memory
+// gets a bit less, as a 4K viewfinder makes those stutter.
+const SIZE = (navigator.deviceMemory || 8) <= 4
+  ? { width: { ideal: 2560 }, height: { ideal: 1440 } }
+  : { width: { ideal: 3840 }, height: { ideal: 2160 } };
 // Zoom like a compact's: up to 3x, driven by a slow motor (the whole range
 // in about 3.6 seconds) that spins up, and on letting go coasts a little and
 // eases to a stop, cropping the frame the way digicam zoom did. Its sound
@@ -70,37 +74,40 @@ const ZOOM_SPEED = 0.55; // x per second, at full speed
 const SPIN_UP_MS = 300;
 const EASE = 0.06; // within this much of where it's going, it slows
 const COAST = 0.04; // how far it runs on after letting go
-// Shots develop one after another in the background (see shoot). Each one
-// waiting holds a full-size frame, and phones run short of memory for those,
-// so the shutter waits while this many are still developing.
-const MAX_DEVELOPING = 2;
+const FRAME_QUALITY = 0.95;
 const FACING_KEY = "mesh:camera-facing";
 const FLASH_KEY = "mesh:roll-flash";
 const SOUND_KEY = "mesh:roll-sound";
 const read = (k, fallback) => { try { return localStorage.getItem(k) || fallback; } catch { return fallback; } };
-// Said once a visit: the back camera's flash isn't available in this browser.
+// Said once a visit: the back camera's flash isn't available in this
+// browser, and that this phone won't keep photos once Mesh is closed.
 let toldNoTorch = false;
+let toldNotKept = false;
 const write = (k, v) => { try { localStorage.setItem(k, v); } catch { /* storage blocked */ } };
 
 /**
  * The roll camera: a mid-2000s digicam screen. No preview after a shot, like
- * a disposable: each one is developed, checked and saved in the background,
- * and everyone sees them when the roll develops.
+ * a disposable: each one is kept on the phone, then developed, checked and
+ * saved in the background (data/rollShots.js), and everyone sees them when
+ * the roll develops. `used` is how many of their 27 they've taken.
  */
-export default function RollCamera({ roll, used, onClose, onShot }) {
+export default function RollCamera({ roll, used, onClose }) {
   const toast = useToast();
   const [facing, setFacing] = useState(() => read(FACING_KEY, "environment"));
   const [flash, setFlash] = useState(() => read(FLASH_KEY, "on") === "on");
   const [sound, setSound] = useState(() => read(SOUND_KEY, "on") === "on");
-  const [taken, setTaken] = useState(used);
   const [blink, setBlink] = useState(false); // the screen lighting a selfie
   const [shot, setShot] = useState(0); // shots this visit; each one replays the shutter
-  const [busy, setBusy] = useState(false); // grabbing a frame
-  const [developing, setDeveloping] = useState(0);
-  const developQueue = useRef(Promise.resolve());
+  const [kept, setKept] = useState(0); // of those, how many are safely on the phone: TAKEN
+  const [busy, setBusy] = useState(false); // taking one
   const shutterRef = useRef(null);
   const trap = useFocusTrap();
-  const left = Math.max(0, SHOTS_PER_PERSON - taken);
+  useBackToClose(onClose);
+  // Mesh doesn't reload itself into a new version with the camera open.
+  useEffect(() => holdReload(), []);
+  // Ready to develop the first shot.
+  useEffect(() => { import("@/lib/camera/develop").then((m) => m.warmUpDeveloper()).catch(() => {}); }, []);
+  const left = Math.max(0, SHOTS_PER_PERSON - used);
   const mirrored = facing === "user";
   const { turn, w: screenW, h: screenH } = useTurn();
 
@@ -266,12 +273,6 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
       return true;
     } catch { return false; }
   };
-  // A shot counted at the shutter that never got saved goes back.
-  const giveBack = () => {
-    setTaken((n) => Math.max(used, n - 1));
-    onShot?.(-1);
-  };
-
   // How bright the picture is right now (0 to 255): the average of a tiny
   // copy of the frame, for timing a shot to its flash (lib/camera/flashSync.js).
   const probeRef = useRef(null);
@@ -294,8 +295,26 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
     if (el?.requestVideoFrameCallback) el.requestVideoFrameCallback(done);
   });
 
+  // What the viewfinder shows: the 4:3 middle, narrowed by the zoom, and no
+  // bigger than a photo's developed at. Turned sideways, the frames arrive the
+  // right way up for the world, so what it shows (and the shot) is a sideways 4:3.
+  const grab = (el) => {
+    const whole = centreCrop(el.videoWidth, el.videoHeight, turn ? LANDSCAPE : PORTRAIT);
+    const z = zoomRef.current;
+    const w = Math.round(whole.w / z);
+    const h = Math.round(whole.h / z);
+    const size = Math.min(1, OUTPUT_LONG_SIDE / Math.max(w, h));
+    const frame = document.createElement("canvas");
+    frame.width = Math.round(w * size);
+    frame.height = Math.round(h * size);
+    const g = frame.getContext("2d");
+    g.imageSmoothingQuality = "high";
+    g.drawImage(el, Math.round(whole.x + (whole.w - w) / 2), Math.round(whole.y + (whole.h - h) / 2), w, h, 0, 0, frame.width, frame.height);
+    return frame;
+  };
+
   const shoot = async () => {
-    if (status !== "live" || busy || left <= 0 || developing >= MAX_DEVELOPING) return;
+    if (status !== "live" || busy || left <= 0) return;
     // First, inside the tap: a stalled preview can only be restarted from one.
     const ready = frameReady();
     setBusy(true);
@@ -306,8 +325,14 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
     // Whether the flash really lit the shot, which picks its look: with the
     // flash on but none available, it's a natural-light photo.
     let fired = false;
-    // Earlier shots developing and being checked wait until this one's taken.
+    // Earlier shots being checked wait until this one's taken.
     const resume = holdBackground();
+    const lightsOut = () => {
+      if (lit) torch(false);
+      lit = false;
+      setBlink(false);
+      resume();
+    };
     try {
       const el = videoRef.current;
       if (!(await ready) || !el?.videoWidth) {
@@ -338,55 +363,25 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
         toast({ tone: "error", title: "Too dark to see anything", body: flash ? "Try somewhere with a little light. No shot was used." : "Turn the flash on, or find some light. No shot was used." });
         return;
       }
-      // What the viewfinder shows: the 4:3 middle, narrowed by the zoom.
-      // Turned sideways, the frames arrive the right way up for the world, so
-      // what the viewfinder shows (and the shot) is a sideways 4:3.
-      const whole = centreCrop(el.videoWidth, el.videoHeight, turn ? LANDSCAPE : PORTRAIT);
-      const z = zoomRef.current;
-      const w = Math.round(whole.w / z);
-      const h = Math.round(whole.h / z);
-      const crop = { x: Math.round(whole.x + (whole.w - w) / 2), y: Math.round(whole.y + (whole.h - h) / 2), w, h };
-      // Grab the frame now; developing it takes a moment, in the background.
-      frame = document.createElement("canvas");
-      frame.width = crop.w;
-      frame.height = crop.h;
-      frame.getContext("2d").drawImage(el, crop.x, crop.y, crop.w, crop.h, 0, 0, crop.w, crop.h);
-    } catch {
-      if (frame) frame.width = frame.height = 0;
-      frame = null;
+      frame = grab(el);
+      lightsOut();
+      if (sound) shutterClick();
+      setShot((n) => n + 1);
+      // It's only taken once it's safely kept, and saves by itself from there.
+      const jpeg = await new Promise((resolve) => frame.toBlob(resolve, "image/jpeg", FRAME_QUALITY));
+      if (!(await takeShot(roll, await jpeg.arrayBuffer(), { flash: fired, mirrored })) && !toldNotKept) {
+        toldNotKept = true;
+        toast({ tone: "info", title: "Keep Mesh open until your shots save", body: "This phone won't keep them if you close it." });
+      }
+      setKept((n) => n + 1);
+    } catch (err) {
+      console.warn("Couldn't take a shot.", err);
       toast({ tone: "error", title: "Couldn't take that shot", body: "No shot was used." });
     } finally {
-      if (lit) torch(false);
-      setBlink(false);
+      lightsOut();
+      if (frame) frame.width = frame.height = 0;
       setBusy(false);
-      resume();
     }
-    if (!frame) return;
-
-    if (sound) shutterClick();
-    setShot((n) => n + 1);
-    setTaken((n) => n + 1);
-    onShot?.(1);
-    // The camera is ready again now. Developing is heavy, so shots take turns,
-    // and each frame is let go of once it's done with (phones only have so
-    // much memory for pictures, and a night of shots used to run out of it).
-    const look = { flash: fired, mirrored, date: new Date(), mono: roll.film === "mono" };
-    setDeveloping((n) => n + 1);
-    developQueue.current = developQueue.current
-      .then(backgroundTurn)
-      .then(() => developFrame(frame, { x: 0, y: 0, w: frame.width, h: frame.height }, look))
-      .then((developed) => queueShot(roll, developed, (err) => {
-        giveBack();
-        toast({ tone: "error", title: "A shot didn't save", body: err?.name === "UnsafeImageError" ? err.message : "You still have it to use." });
-      }))
-      .catch(() => {
-        giveBack();
-        toast({ tone: "error", title: "Couldn't take that shot", body: "No shot was used." });
-      })
-      .finally(() => {
-        frame.width = frame.height = 0;
-        setDeveloping((n) => n - 1);
-      });
   };
 
   const today = stampText(new Date());
@@ -420,9 +415,9 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
   );
   const shutterButton = (
     <button ref={shutterRef} type="button" onClick={shoot} disabled={status !== "live" || left <= 0}
-      aria-label={left > 0 ? `Take a photo, ${left} left` : "No shots left"} aria-busy={busy || developing >= MAX_DEVELOPING || undefined}
+      aria-label={left > 0 ? `Take a photo, ${left} left` : "No shots left"} aria-busy={busy || undefined}
       className="press relative h-[76px] w-[76px] justify-self-center rounded-full border-[5px] border-white disabled:opacity-40">
-      <span className={`absolute inset-[5px] rounded-full bg-white transition-transform ${busy || developing >= MAX_DEVELOPING ? "scale-90" : ""}`} aria-hidden="true" />
+      <span className={`absolute inset-[5px] rounded-full bg-white transition-transform ${busy ? "scale-90" : ""}`} aria-hidden="true" />
     </button>
   );
   const flipButton = cameras > 1 ? (
@@ -480,13 +475,13 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
           {["left-0 top-0 border-l-2 border-t-2", "right-0 top-0 border-r-2 border-t-2", "left-0 bottom-0 border-l-2 border-b-2", "right-0 bottom-0 border-r-2 border-b-2"]
             .map((c) => <span key={c} className={`absolute h-3 w-3 border-white/90 ${c}`} />)}
         </span>
-        {shot > 0 && (
-          <span key={`taken-${shot}`} className="osd-taken absolute left-1/2 top-[calc(50%+3rem)] flex -translate-x-1/2 items-center gap-1 rounded-[3px] bg-black/45 px-2 py-0.5 text-[12px]">
+        {kept > 0 && (
+          <span key={`taken-${kept}`} className="osd-taken absolute left-1/2 top-[calc(50%+3rem)] flex -translate-x-1/2 items-center gap-1 rounded-[3px] bg-black/45 px-2 py-0.5 text-[12px]">
             <Check size={14} strokeWidth={3} className="text-[#4ade80]" />TAKEN
           </span>
         )}
         <span className="absolute bottom-3 left-3 flex items-baseline gap-1">
-          <span key={shot} className={`inline-block origin-bottom-left ${shot ? "anim-heart" : ""}`}>
+          <span key={`left-${kept}`} className={`inline-block origin-bottom-left ${kept ? "anim-heart" : ""}`}>
             <SevenSeg text={String(left).padStart(2, "0")} height={22} color="#ffffff" />
           </span>
           <span className="text-[11px] text-white/80">left</span>
@@ -533,7 +528,7 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
         {shutterButton}
         {flipButton || <span />}
       </div>
-      <p className="sr-only" aria-live="polite">{shot > 0 ? "Photo taken. " : ""}{left} shots left</p>
+      <p className="sr-only" aria-live="polite">{kept > 0 ? "Photo taken. " : ""}{left} shots left</p>
       {/* A selfie's flash: the whole screen, white, for as much light on faces as it can give. */}
       {blink && <span className="pointer-events-none fixed inset-0 z-[60] bg-white" aria-hidden="true" />}
     </div>,

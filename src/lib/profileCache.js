@@ -3,7 +3,7 @@
 // Requests made together (a feed's worth of avatars) are read together, 30
 // to a query, and on-screen avatars update once per batch, not once per uid.
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { collection, documentId, getDocs, limit, query, where } from "firebase/firestore";
 import { db } from "@/firebase";
 import { fetchProfile } from "@/data";
@@ -60,9 +60,20 @@ export function primeCard(uid, profile) {
   emit();
 }
 
+const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
+const current = () => version;
+
+/** Several people's current cards, by uid. Those still loading, or gone, aren't in it. */
+export function useLiveCards(uids) {
+  const at = useSyncExternalStore(subscribe, current, current);
+  const key = uids.join();
+  useEffect(() => { key.split(",").forEach(load); }, [key]);
+  return useMemo(() => new Map(key.split(",").filter((uid) => cards.get(uid)).map((uid) => [uid, cards.get(uid)])), [key, at]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
 /** `fallback` overlaid with the cached current card once loaded. */
 export function useLiveCard(uid, fallback) {
-  useSyncExternalStore((fn) => { listeners.add(fn); return () => listeners.delete(fn); }, () => version, () => version);
+  useSyncExternalStore(subscribe, current, current);
   useEffect(() => { load(uid); }, [uid]);
   const live = cards.get(uid);
   if (!live) return fallback;

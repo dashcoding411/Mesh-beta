@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:local": "VITE_EMULATORS=on VITE_MEDIA_API=http://localhost:8790 VITE_PUSH_API=http://localhost:8790 vite --host 127.0.0.1",
     "build": "vite build && node scripts/prerender.mjs",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",

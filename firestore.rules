@@ -237,6 +237,11 @@ service cloud.firestore {
       return url is string
         && url.matches('^https://mesh-media[.]meshadmin9[.]workers[.]dev/r/' + request.auth.uid + '/[a-f0-9]{32}[.]jpg$');
     }
+    // Its small copy, for the grid of a developed roll.
+    function ownRollThumb(url) {
+      return url is string
+        && url.matches('^https://mesh-media[.]meshadmin9[.]workers[.]dev/t/' + request.auth.uid + '/[a-f0-9]{32}[.]jpg$');
+    }
     function ownCloudMedia(url, exts) {
       return url is string
         && url.matches('^https://mesh-media[.]meshadmin9[.]workers[.]dev/v/' + request.auth.uid + '/[a-f0-9]{32}[.](' + exts + ')$');
@@ -1838,6 +1843,11 @@ service cloud.firestore {
       function removed() {
         return resource.data.members.toSet().difference(incomingData().members.toSet());
       }
+      // Shots taken in time can still be saving when the roll develops (no
+      // signal, or the phone was locked), so they have a week to arrive.
+      function takingShots(r) {
+        return request.time < r.developAt + duration.value(7, 'd');
+      }
       allow get: if signedIn();
       allow list: if signedIn() && request.auth.uid in resource.data.members;
       allow create: if signedIn() && notSuspended()
@@ -1872,16 +1882,20 @@ service cloud.firestore {
           && request.time < resource.data.developAt
           && incomingData().members.size() <= 50
           && notSuspended())
+        // Joining when you're already in (a second tap, or the first one's
+        // answer lost on the way) changes nothing, so it isn't refused.
+        || (request.auth.uid in resource.data.members
+          && incomingData().diff(resource.data).affectedKeys().size() == 0)
         // Leaving: yourself only; the owner deletes the roll instead.
         || (only(['members'])
           && removed() == [request.auth.uid].toSet()
           && added().size() == 0
           && resource.data.ownerId != request.auth.uid)
         // Developing early: whoever started it, or Mesh staff testing, sets it to now.
-        || ((resource.data.ownerId == request.auth.uid || contentTeam())
-          && only(['developAt'])
+        || (only(['developAt'])
           && incomingData().developAt == request.time
-          && request.time < resource.data.developAt)
+          && request.time < resource.data.developAt
+          && (resource.data.ownerId == request.auth.uid || contentTeam()))
         // The shot counter moves with a member's shot (see shots below).
         || (only(['photoCount'])
           && request.auth.uid in resource.data.members
@@ -1900,15 +1914,18 @@ service cloud.firestore {
           && ((request.auth.uid in rollOf(rollId).members && request.time >= rollOf(rollId).developAt)
               || resource.data.authorId == request.auth.uid);
         allow create: if signedIn() && notSuspended()
-          && incomingData().keys().hasOnly(['authorId', 'authorName', 'url', 'width', 'height', 'createdAt'])
+          && incomingData().keys().hasOnly(['authorId', 'authorName', 'url', 'thumb', 'width', 'height', 'takenAt', 'createdAt'])
           && incomingData().authorId == request.auth.uid
           && isMyName(incomingData().authorName)
           && (ownRollMedia(incomingData().url) || ownInlineImage(incomingData().url))
+          && (!('thumb' in incomingData()) || ownRollThumb(incomingData().thumb))
+          // When it was taken, by the phone's clock (it may save much later).
+          && (!('takenAt' in incomingData()) || incomingData().takenAt is timestamp)
           && incomingData().width is int && incomingData().width > 0 && incomingData().width <= 4096
           && incomingData().height is int && incomingData().height > 0 && incomingData().height <= 4096
           && incomingData().createdAt == request.time
           && request.auth.uid in rollOf(rollId).members
-          && request.time < rollOf(rollId).developAt
+          && takingShots(rollOf(rollId))
           && getAfter(/databases/$(database)/documents/rolls/$(rollId)/shots/$(request.auth.uid)).data.last == photoId;
         allow update: if false;
         allow delete: if signedIn()
@@ -1927,10 +1944,12 @@ service cloud.firestore {
           && existsAfter(/databases/$(database)/documents/rolls/$(rollId)/photos/$(incomingData().last))
           && getAfter(/databases/$(database)/documents/rolls/$(rollId)/photos/$(incomingData().last)).data.authorId == uid
           && getAfter(/databases/$(database)/documents/rolls/$(rollId)).data.photoCount == rollOf(rollId).photoCount + 1;
-        // Counts stay until it develops, so deleting can't buy more shots.
+        // Counts stay while shots can still be saved, so deleting one can't
+        // buy more shots. Yours can go once you've left (account deletion);
+        // whoever started the roll clears them all when deleting it.
         allow delete: if signedIn()
-          && (isUser(uid) || rollOf(rollId).ownerId == request.auth.uid)
-          && request.time >= rollOf(rollId).developAt;
+          && ((isUser(uid) && (!(uid in rollOf(rollId).members) || !takingShots(rollOf(rollId))))
+              || (rollOf(rollId).ownerId == request.auth.uid && request.time >= rollOf(rollId).developAt));
       }
     }
 

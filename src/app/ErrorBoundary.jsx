@@ -3,11 +3,7 @@ import { RotateCw } from "lucide-react";
 import Button from "@/components/ui/Button";
 import { ErrorState } from "@/components/ui/States";
 import { LogoMark } from "@/components/ui/LogoMark";
-
-// A page's code that didn't arrive: the connection dropped, or Mesh was
-// updated while this tab was open and UpdateBanner's own reload didn't
-// happen. React won't ask for it again, so only a reload gets it.
-const NOT_LOADED = /dynamically imported module|module script|Failed to fetch|Unable to preload/i;
+import { codeMissing } from "./reload";
 
 /**
  * Catches a crash while a screen is being drawn, so it can't leave a blank
@@ -34,7 +30,9 @@ export default class ErrorBoundary extends Component {
   render() {
     const { error } = this.state;
     if (!error) return this.props.children;
-    const notLoaded = NOT_LOADED.test(String(error?.message || error));
+    // A page's code that didn't arrive, and Mesh didn't reload itself
+    // (reload.ts). React won't ask for it again, so only a reload gets it.
+    const notLoaded = codeMissing(error);
     const title = notLoaded ? "Couldn't load this page" : "Something went wrong";
     const body = notLoaded
       ? "Check your connection, then reload. If Mesh has just been updated, that gets you the new version."

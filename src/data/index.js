@@ -23,5 +23,6 @@ export * from "./appeals.js";
 export * from "./ads.js";
 export * from "./week.js";
 export * from "./rolls.js";
+export * from "./rollShots.js";
 export * from "./applications.js";
 export * from "./limits.js";

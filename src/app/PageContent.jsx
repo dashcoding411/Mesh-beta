@@ -6,6 +6,7 @@ import {
 } from "./pages";
 import { JoinPage } from "@/features/auth/JoinPrompt";
 import HomeFeed from "@/features/feed/HomeFeed";
+import { EmptyState } from "@/components/ui/States";
 
 /**
  * The page for an address (`page`, from lib/router.js), given who's looking:
@@ -68,7 +69,11 @@ export default function PageContent({ page, query, feedKey, guest, workAccount }
     ["foryou", "flicks", "leaderboard", "whatson", "rolls"].includes(page.section)
     || (page.section === "news" && !page.id && !page.view)
     || (page.section === "circles" && !page.id && !page.gatheringId))))) {
-    content = <Moderation />;
+    content = page.section === "rolls" && page.id ? (
+      <div className="flex flex-1 items-center justify-center px-6">
+        <EmptyState title="This is a work account" body="Work accounts only moderate. Log in with your own account to join this roll." />
+      </div>
+    ) : <Moderation />;
   }
   if (page.notFound) content = <NotFound />;
   return content;

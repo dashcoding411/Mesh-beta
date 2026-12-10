@@ -1,6 +1,17 @@
 // Helpers for the signed-in session (App.jsx): who you follow, what needs a
 // confirmed email or phone, and how old a saved copy of your account can be.
-import { fetchMyFollowingSet } from "@/data";
+import { fetchMyFollowingSet, fetchOwnProfile } from "@/data";
+
+/**
+ * Your own profile: null if this account hasn't made one yet, or undefined if
+ * it couldn't be read. Those are different: someone on a bad connection isn't
+ * new here, and mustn't be asked to sign up again.
+ */
+export async function ownProfile(uid) {
+  try { return await fetchOwnProfile(uid); } catch { /* once more */ }
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  return fetchOwnProfile(uid).catch(() => undefined);
+}
 
 // Who you follow, from this device's copy while it still matches the count
 // on your profile (it can run to hundreds of reads), and from the database

@@ -5,6 +5,7 @@ import { auth, loadStorage } from "@/firebase";
 import { imageSize, preparePhoto, storeInlineImage, storeInlineImages } from "@/lib/media";
 import { assertSafe } from "@/lib/safety/imageCheck";
 import { LIMITS } from "@/lib/validate";
+import { within } from "@/lib/within";
 import { me } from "./core.js";
 
 // No Storage bucket (Spark plan).
@@ -28,7 +29,7 @@ export const MAX_VIDEO_BYTES = MEDIA_API ? MAX_CLOUD_BYTES : LIMITS.videoBytes;
 
 /** True for a file on the Cloudflare media Worker. */
 export const isCloudMedia = (url) => !!MEDIA_API && typeof url === "string"
-  && ["v", "r", "p"].some((folder) => url.startsWith(`${MEDIA_API}/${folder}/`));
+  && ["v", "r", "t", "p"].some((folder) => url.startsWith(`${MEDIA_API}/${folder}/`));
 
 /** Whether videos can be posted at all (Cloud Storage, or the Cloudflare Worker). */
 export async function videoUploadsAvailable() {
@@ -72,7 +73,7 @@ export async function uploadMedia(file, onProgress, folder = "uploads", { signal
   await assertSafe(file);
   const storage = await storageAvailable();
   if (!storage && MEDIA_API && (file.type.startsWith("video/") || folder === "posters")) {
-    return uploadToCloud(file, onProgress, "", signal);
+    return uploadToCloud(file, { onProgress, signal });
   }
   // A story photo comes from the story editor's canvas, already sized and clean.
   if (!storage && MEDIA_API && folder === "stories" && file.type.startsWith("image/")) {
@@ -118,13 +119,27 @@ export class UploadError extends Error {
   constructor(message) { super(message); this.name = "UploadError"; }
 }
 
+const hex = (bytes) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
+
 /**
- * A roll photo: to the Cloudflare Worker at full quality, or stored inline
- * (smaller) where the Worker isn't set up. The caller has already checked it.
+ * A roll photo and its small copy (JPEG bytes): to the Cloudflare Worker at
+ * full quality, or stored inline (smaller) where the Worker isn't set up.
+ * Resolves to { url, thumb }, the small copy's only if it arrived. The
+ * caller has already checked it. Sending the same photo again is safe: it's
+ * stored once (the Worker names it by its contents).
  */
-export async function uploadRollShot(file) {
-  if (!MEDIA_API) return storeInlineImage(file, { maxSide: 1600 });
-  return uploadToCloud(file, undefined, "roll");
+export async function uploadRollShot(photo, small) {
+  if (!MEDIA_API) return storeInlineImage(new File([photo], "roll.jpg", { type: "image/jpeg" }), { maxSide: 1600 });
+  const send = async (bytes, kind) => uploadToCloud(new Blob([bytes], { type: "image/jpeg" }), {
+    kind,
+    sha256: hex(await crypto.subtle.digest("SHA-256", bytes)),
+    patience: 30_000,
+  });
+  const [main, thumb] = await Promise.all([
+    send(photo, "roll"),
+    small ? send(small, "thumb").catch(() => null) : null,
+  ]);
+  return { url: main.url, ...(thumb ? { thumb: thumb.url } : {}) };
 }
 
 /** A post or story photo to the Worker's p/ folder: prepared first unless `asIs`. Resolves to { url, path, width, height }. */
@@ -138,13 +153,21 @@ async function uploadPhoto(file, onProgress, { asIs = false } = {}) {
     upload = new File([blob], blob.type === "image/webp" ? "photo.webp" : "photo.jpg", { type: blob.type });
     size = { width, height };
   }
-  const stored = await uploadToCloud(upload, onProgress, "photo");
+  const stored = await uploadToCloud(upload, { onProgress, kind: "photo" });
   return { ...stored, ...size };
 }
 
-function uploadToCloud(file, onProgress, kind = "", signal) {
-  if (file.size > MAX_CLOUD_BYTES) return Promise.reject(new UploadError("Videos can be up to 100 MB for now. Try a shorter clip."));
-  return auth.currentUser?.getIdToken().then((token) => new Promise((resolve, reject) => {
+/**
+ * Sends a file to the Cloudflare Worker. `sha256` (of the file, in hex) names
+ * it by its contents, so it can be sent again without a second copy.
+ * `patience` gives up if nothing has moved for that long, in ms.
+ */
+async function uploadToCloud(file, { onProgress, kind = "", signal, sha256, patience } = {}) {
+  if (file.size > MAX_CLOUD_BYTES) throw new UploadError("Videos can be up to 100 MB for now. Try a shorter clip.");
+  const user = auth.currentUser;
+  if (!user) throw new UploadError("Sign in to upload.");
+  const token = await (patience ? within(patience, user.getIdToken()) : user.getIdToken());
+  return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new DOMException("Upload cancelled", "AbortError"));
     // XHR rather than fetch, for upload progress.
     const xhr = new XMLHttpRequest();
@@ -152,18 +175,36 @@ function uploadToCloud(file, onProgress, kind = "", signal) {
     xhr.open("PUT", `${MEDIA_API}/upload${kind ? `?kind=${kind}` : ""}`);
     xhr.setRequestHeader("Authorization", `Bearer ${token}`);
     xhr.setRequestHeader("Content-Type", file.type);
-    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress?.(Math.round((e.loaded / e.total) * 100)); };
+    if (sha256) xhr.setRequestHeader("X-Content-Sha256", sha256);
+
+    const fail = (message, retryable) => reject(Object.assign(new UploadError(message), { retryable }));
+    // Counted in seconds, so time the phone spent locked doesn't count.
+    let quiet = 0;
+    const watch = patience && setInterval(() => {
+      quiet += 1000;
+      if (quiet < patience) return;
+      xhr.abort();
+      fail("The upload stopped part-way. Check your connection.", true);
+    }, 1000);
+    xhr.onloadend = () => clearInterval(watch);
+
+    xhr.upload.onprogress = (e) => {
+      quiet = 0;
+      if (e.lengthComputable) onProgress?.(Math.round((e.loaded / e.total) * 100));
+    };
     xhr.onload = () => {
       let body = {};
       try { body = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
-      if (xhr.status === 200 && isCloudMedia(body.url)) resolve({ url: body.url, path: body.path });
+      if (xhr.status === 200 && isCloudMedia(body.url)) return resolve({ url: body.url, path: body.path });
+      // An out-of-date sign-in: a new token for next time.
+      if (xhr.status === 401) user.getIdToken(true).catch(() => {});
       // A busy or failing server may answer next time; a refusal won't.
-      else reject(Object.assign(new UploadError(body.error || "The upload didn't go through. Try again."), { retryable: xhr.status >= 500 || xhr.status === 429 || xhr.status === 408 }));
+      fail(body.error || "The upload didn't go through. Try again.", xhr.status >= 500 || [401, 408].includes(xhr.status));
     };
-    // No connection: worth trying again (the roll camera does, lib/shotQueue.js).
-    xhr.onerror = () => reject(Object.assign(new UploadError("The upload didn't go through. Check your connection."), { retryable: true }));
+    // No connection: worth trying again (the roll camera does, lib/shots/saver.ts).
+    xhr.onerror = () => fail("The upload didn't go through. Check your connection.", true);
     xhr.send(file);
-  })) ?? Promise.reject(new UploadError("Sign in to upload."));
+  });
 }
 
 /** Account deletion: removes every file you uploaded to the Cloudflare Worker. Best effort. */

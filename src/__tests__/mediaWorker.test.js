@@ -21,11 +21,18 @@ async function token(claims = {}, kid = "k1") {
   return `${header}.${body}.${b64url(new Uint8Array(sig))}`;
 }
 
+const sha256 = async (bytes) => Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("hex");
+
 function bucket() {
   const files = new Map();
   return {
     files,
-    async put(key, body, opts) { files.set(key, { bytes: new Uint8Array(await new Response(body).arrayBuffer()), opts }); },
+    async put(key, body, opts) {
+      const bytes = new Uint8Array(await new Response(body).arrayBuffer());
+      if (opts.sha256 && opts.sha256 !== await sha256(bytes)) throw new Error("put: The SHA-256 checksum you specified did not match what we received.");
+      files.set(key, { bytes, opts });
+    },
+    async head(key) { return files.has(key) ? { key } : null; },
     async list({ prefix }) { return { objects: [...files.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key })) }; },
     async delete(keys) { for (const k of [].concat(keys)) files.delete(k); },
     async get(key, { range } = {}) {
@@ -167,6 +174,46 @@ describe("roll photos", () => {
     const wipe = await worker.fetch(new Request(`${BASE}/v/${UID}`, { method: "DELETE", headers: { Origin: ORIGIN, Authorization: `Bearer ${t}` } }), e);
     expect((await wipe.json()).removed).toBe(2);
     expect(e.MEDIA.files.size).toBe(0);
+  });
+});
+
+describe("a roll photo sent more than once", () => {
+  const photo = new Uint8Array([255, 216, 255, 7, 7, 7]);
+  const send = async (e, { auth, kind = "roll", body = photo, sum } = {}) =>
+    worker.fetch(new Request(`${BASE}/upload?kind=${kind}`, {
+      method: "PUT", body,
+      headers: {
+        Origin: ORIGIN, "Content-Type": "image/jpeg", "Content-Length": String(body.length),
+        "X-Content-Sha256": sum ?? await sha256(body), Authorization: `Bearer ${auth}`,
+      },
+    }), e);
+
+  it("is kept once, at the same address, and its small copy under t/", async () => {
+    const e = env();
+    const t = await token();
+    const first = await (await send(e, { auth: t })).json();
+    const again = await (await send(e, { auth: t })).json();
+    expect(again).toEqual(first);
+    expect(first.path).toBe(`r/${UID}/${(await sha256(photo)).slice(0, 32)}.jpg`);
+    expect(e.MEDIA.files.size).toBe(1);
+    const small = await (await send(e, { auth: t, kind: "thumb", body: new Uint8Array([255, 216, 255, 1]) })).json();
+    expect(small.path).toMatch(new RegExp(`^t/${UID}/[a-f0-9]{32}\\.jpg$`));
+    expect((await worker.fetch(new Request(small.url), e)).status).toBe(200);
+    const wipe = await worker.fetch(new Request(`${BASE}/v/${UID}`, { method: "DELETE", headers: { Origin: ORIGIN, Authorization: `Bearer ${t}` } }), e);
+    expect((await wipe.json()).removed).toBe(2);
+  });
+
+  it("isn't kept if it doesn't match, or if its checksum is made up", async () => {
+    const e = env();
+    const t = await token();
+    expect((await send(e, { auth: t, sum: "0".repeat(64) })).status).toBe(500);
+    expect((await send(e, { auth: t, sum: "../../etc" })).status).toBe(400);
+    expect(e.MEDIA.files.size).toBe(0);
+  });
+
+  it("can be sent from Mesh: the browser's check before the upload allows it", async () => {
+    const res = await worker.fetch(new Request(`${BASE}/upload?kind=roll`, { method: "OPTIONS", headers: { Origin: ORIGIN } }), env());
+    expect(res.headers.get("Access-Control-Allow-Headers")).toContain("X-Content-Sha256");
   });
 });
 

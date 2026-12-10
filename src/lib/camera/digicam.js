@@ -43,6 +43,20 @@ export const JPEG_QUALITY = 0.92;
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
+/** Somewhere to draw: a canvas, or in a worker (which has no page) an off-screen one. */
+function makeCanvas(width, height) {
+  if (typeof document === "undefined") return new OffscreenCanvas(width, height);
+  return Object.assign(document.createElement("canvas"), { width, height });
+}
+
+/** A canvas as a JPEG Blob. */
+function toJpeg(canvas, quality) {
+  if (canvas.convertToBlob) return canvas.convertToBlob({ type: "image/jpeg", quality });
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Couldn't develop the photo"))), "image/jpeg", quality);
+  });
+}
+
 /** Small, fast, seedable random numbers, so a photo's grain is repeatable in tests. */
 export function rng(seed = 1) {
   let a = seed >>> 0;
@@ -156,7 +170,10 @@ function filmColour(c, look) {
   const hp = (((h % 360) + 360) % 360) / 60;
   const x = q * (1 - Math.abs((hp % 2) - 1));
   const m = l - q / 2;
-  const [r1, g1, b1] = hp < 1 ? [q, x, 0] : hp < 2 ? [x, q, 0] : hp < 3 ? [0, q, x] : hp < 4 ? [0, x, q] : hp < 5 ? [x, 0, q] : [q, 0, x];
+  let r1 = 0;
+  let g1 = 0;
+  let b1 = 0;
+  if (hp < 1) { r1 = q; g1 = x; } else if (hp < 2) { r1 = x; g1 = q; } else if (hp < 3) { g1 = q; b1 = x; } else if (hp < 4) { g1 = x; b1 = q; } else if (hp < 5) { r1 = x; b1 = q; } else { r1 = q; b1 = x; }
   c[0] = (r1 + m) * 255;
   c[1] = (g1 + m) * 255;
   c[2] = (b1 + m) * 255;
@@ -183,16 +200,22 @@ export function gradePixels(px, soft, width, height, { flash = true, seed = 1, b
     const w = Math.ceil(width / size) + 2;
     const field = new Float32Array(w * (Math.ceil(height / size) + 2));
     for (let i = 0; i < field.length; i++) field[i] = rand() + rand() + rand() - 1.5;
-    return { size, w, field };
+    // Where each column falls in the field, the same on every row.
+    const at = new Int32Array(width);
+    const part = new Float64Array(width);
+    for (let x = 0; x < width; x++) { const fx = x / size; at[x] = fx | 0; part[x] = fx - at[x]; }
+    return { size, w, field, at, part, row: 0, ty: 0 };
   };
-  const sample = ({ size, w, field }, x, y) => {
-    const fx = x / size;
-    const fy = y / size;
-    const x0 = fx | 0;
+  const startRow = (f, y) => {
+    const fy = y / f.size;
     const y0 = fy | 0;
-    const tx = fx - x0;
-    const ty = fy - y0;
-    const k = y0 * w + x0;
+    f.row = y0 * f.w;
+    f.ty = fy - y0;
+  };
+  const sample = (f, x) => {
+    const { field, w, ty } = f;
+    const tx = f.part[x];
+    const k = f.row + f.at[x];
     return (field[k] * (1 - tx) + field[k + 1] * tx) * (1 - ty) + (field[k + w] * (1 - tx) + field[k + w + 1] * tx) * ty;
   };
   const fine = clumps(1.6);
@@ -202,12 +225,18 @@ export function gradePixels(px, soft, width, height, { flash = true, seed = 1, b
   const speckB = clumps(2.2);
   const c = new Float32Array(3);
   for (let y = 0; y < height; y++) {
+    startRow(fine, y);
+    startRow(coarse, y);
+    startRow(speckA, y);
+    startRow(speckB, y);
+    const dy = y - cy;
     for (let x = 0; x < width; x++) {
       const i = (y * width + x) * 4;
       let r0 = px[i] + SOFTEN * (soft[i] - px[i]);
       let g0 = px[i + 1] + SOFTEN * (soft[i + 1] - px[i + 1]);
       let b0 = px[i + 2] + SOFTEN * (soft[i + 2] - px[i + 2]);
-      const d = Math.hypot(x - cx, y - cy) / maxD;
+      const dx = x - cx;
+      const d = Math.sqrt(dx * dx + dy * dy) / maxD;
 
       // The lens: sharp in the middle, going soft toward the edges and most
       // in the corners.
@@ -232,12 +261,12 @@ export function gradePixels(px, soft, width, height, { flash = true, seed = 1, b
 
       // Grain: mostly brightness, strongest in the mid-tones, with a faint
       // colour speckle.
-      const clump = sample(fine, x, y) * 0.7 + sample(coarse, x, y) * 0.5;
+      const clump = sample(fine, x) * 0.7 + sample(coarse, x) * 0.5;
       const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
       const amount = 10 * look.grain * (0.4 + 2.4 * lum * (1 - lum));
       const n = (clump + (rand() - 0.5) * 0.45) * amount;
-      const sa = sample(speckA, x, y) * amount * 0.3;
-      const sb = sample(speckB, x, y) * amount * 0.3;
+      const sa = sample(speckA, x) * amount * 0.3;
+      const sb = sample(speckB, x) * amount * 0.3;
       px[i] = r + n + sa;
       px[i + 1] = g + n - (sa + sb) * 0.5;
       px[i + 2] = b + n + sb;
@@ -417,25 +446,34 @@ export function sharpen(px, width, height, radius, amount) {
  * 0.7 px), for taking off a phone's edge sharpening.
  */
 export function softCopy(px, width, height) {
-  const tmp = new Float32Array(px.length);
   const out = new Uint8ClampedArray(px.length);
-  for (let y = 0; y < height; y++) {
+  const len = width * 4;
+  // Each row blurred across, three at a time: the one above, this one and the one below.
+  const across = (y, row) => {
+    const at = y * len;
     for (let x = 0; x < width; x++) {
-      const l = Math.max(0, x - 1);
-      const r = Math.min(width - 1, x + 1);
-      for (let ch = 0; ch < 3; ch++) {
-        tmp[(y * width + x) * 4 + ch] = (px[(y * width + l) * 4 + ch] + 2 * px[(y * width + x) * 4 + ch] + px[(y * width + r) * 4 + ch]) / 4;
-      }
+      const i = x * 4;
+      const l = at + Math.max(0, x - 1) * 4;
+      const r = at + Math.min(width - 1, x + 1) * 4;
+      row[i] = (px[l] + 2 * px[at + i] + px[r]) / 4;
+      row[i + 1] = (px[l + 1] + 2 * px[at + i + 1] + px[r + 1]) / 4;
+      row[i + 2] = (px[l + 2] + 2 * px[at + i + 2] + px[r + 2]) / 4;
     }
-  }
+    return row;
+  };
+  let here = across(0, new Float32Array(len));
+  let above = here.slice();
+  let below = new Float32Array(len);
   for (let y = 0; y < height; y++) {
-    const u = Math.max(0, y - 1);
-    const dn = Math.min(height - 1, y + 1);
-    for (let x = 0; x < width; x++) {
-      const i = (y * width + x) * 4;
-      for (let ch = 0; ch < 3; ch++) out[i + ch] = (tmp[(u * width + x) * 4 + ch] + 2 * tmp[i + ch] + tmp[(dn * width + x) * 4 + ch]) / 4;
-      out[i + 3] = px[i + 3];
+    if (y < height - 1) across(y + 1, below); else below.set(here);
+    const at = y * len;
+    for (let i = 0; i < len; i += 4) {
+      out[at + i] = (above[i] + 2 * here[i] + below[i]) / 4;
+      out[at + i + 1] = (above[i + 1] + 2 * here[i + 1] + below[i + 1]) / 4;
+      out[at + i + 2] = (above[i + 2] + 2 * here[i + 2] + below[i + 2]) / 4;
+      out[at + i + 3] = px[at + i + 3];
     }
+    [above, here, below] = [here, below, above];
   }
   return out;
 }
@@ -519,9 +557,7 @@ function stampLight(text, height) {
   const pad = Math.ceil(h * 0.6);
   const W = Math.ceil(width) + pad * 2;
   const H = h + pad * 2;
-  const canvas = document.createElement("canvas");
-  canvas.width = W;
-  canvas.height = H;
+  const canvas = makeCanvas(W, H);
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   let seed = h;
   for (const ch of text) seed = (seed * 31 + ch.charCodeAt(0)) % 100000;
@@ -588,9 +624,7 @@ export function drawStamp(ctx, text, right, bottom, height) {
 function halation(ctx, canvas, strength) {
   const w = Math.max(8, Math.round(canvas.width / 8));
   const h = Math.max(8, Math.round(canvas.height / 8));
-  const small = document.createElement("canvas");
-  small.width = w;
-  small.height = h;
+  const small = makeCanvas(w, h);
   const s = small.getContext("2d");
   s.imageSmoothingQuality = "high";
   s.drawImage(canvas, 0, 0, w, h);
@@ -602,9 +636,7 @@ function halation(ctx, canvas, strength) {
     p[i] *= k; p[i + 1] *= k * 0.55; p[i + 2] *= k * 0.35;
   }
   s.putImageData(img, 0, 0);
-  const mid = document.createElement("canvas");
-  mid.width = Math.round(canvas.width / 4);
-  mid.height = Math.round(canvas.height / 4);
+  const mid = makeCanvas(Math.round(canvas.width / 4), Math.round(canvas.height / 4));
   const m = mid.getContext("2d");
   m.imageSmoothingQuality = "high";
   m.drawImage(small, 0, 0, mid.width, mid.height);
@@ -621,15 +653,11 @@ function halation(ctx, canvas, strength) {
 // of blur at full size, by scaling down and back up (Safari's canvas has no
 // blur filter).
 function lensBlur(canvas) {
-  const small = document.createElement("canvas");
-  small.width = Math.max(1, Math.round(canvas.width / 5));
-  small.height = Math.max(1, Math.round(canvas.height / 5));
+  const small = makeCanvas(Math.max(1, Math.round(canvas.width / 5)), Math.max(1, Math.round(canvas.height / 5)));
   const s = small.getContext("2d");
   s.imageSmoothingQuality = "high";
   s.drawImage(canvas, 0, 0, small.width, small.height);
-  const big = document.createElement("canvas");
-  big.width = canvas.width;
-  big.height = canvas.height;
+  const big = makeCanvas(canvas.width, canvas.height);
   const b = big.getContext("2d", { willReadFrequently: true });
   b.imageSmoothingQuality = "high";
   b.drawImage(small, 0, 0, big.width, big.height);
@@ -648,15 +676,11 @@ function softSmall(canvas, factor) {
   const w = Math.max(2, Math.round(canvas.width / factor));
   const h = Math.max(2, Math.round(canvas.height / factor));
   // Halved first, then the rest of the way, so each pixel is a fair average.
-  const half = document.createElement("canvas");
-  half.width = Math.max(2, Math.round(canvas.width / 2));
-  half.height = Math.max(2, Math.round(canvas.height / 2));
+  const half = makeCanvas(Math.max(2, Math.round(canvas.width / 2)), Math.max(2, Math.round(canvas.height / 2)));
   const hc = half.getContext("2d");
   hc.imageSmoothingQuality = "high";
   hc.drawImage(canvas, 0, 0, half.width, half.height);
-  const small = document.createElement("canvas");
-  small.width = w;
-  small.height = h;
+  const small = makeCanvas(w, h);
   const sc = small.getContext("2d", { willReadFrequently: true });
   sc.imageSmoothingQuality = "high";
   sc.drawImage(half, 0, 0, w, h);
@@ -665,13 +689,31 @@ function softSmall(canvas, factor) {
   return { px, w, h };
 }
 
+/** A developed photo's small copy, for a roll's grid, at most this big. */
+const THUMB_SIDE = 640;
+
+function smallCopy(canvas) {
+  const k = THUMB_SIDE / Math.max(canvas.width, canvas.height);
+  // Halved on the way, so each pixel is a fair average.
+  const half = makeCanvas(Math.round(canvas.width / 2), Math.round(canvas.height / 2));
+  const small = makeCanvas(Math.round(canvas.width * k), Math.round(canvas.height * k));
+  for (const [from, to] of [[canvas, half], [half, small]]) {
+    const ctx = to.getContext("2d");
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(from, 0, 0, to.width, to.height);
+  }
+  half.width = half.height = 0;
+  return toJpeg(small, 0.82).finally(() => { small.width = small.height = 0; });
+}
+
 /**
- * Develops a frame (a <video> or <canvas>, cropped to `crop`) into a Rolls
- * JPEG Blob, always 2048 px on the long side: a smaller crop (zoomed in, or
- * a camera that sends less) is enlarged smoothly and sharpened back, so
- * every photo is full size with the grain on a clean picture. `flash` is
- * whether the flash lit it: the compact's look with it, film's without.
- * `mono` makes it black and white, date stamp and all.
+ * Develops a frame (a <video>, <canvas> or ImageBitmap, cropped to `crop`)
+ * into a Rolls JPEG Blob, always 2048 px on the long side: a smaller crop
+ * (zoomed in, or a camera that sends less) is enlarged smoothly and
+ * sharpened back, so every photo is full size with the grain on a clean
+ * picture. `thumb` is a small copy. `flash` is whether the flash lit it: the
+ * compact's look with it, film's without. `mono` makes it black and white,
+ * date stamp and all.
  * Every canvas it makes is emptied once it's done with: Safari only frees
  * canvas memory slowly, and a run of shots could use up what it allows,
  * after which drawing fails.
@@ -680,9 +722,7 @@ export async function developFrame(source, crop, { flash = true, mirrored = fals
   const scale = OUTPUT_LONG_SIDE / Math.max(crop.w, crop.h);
   const width = Math.round(crop.w * scale);
   const height = Math.round(crop.h * scale);
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
+  const canvas = makeCanvas(width, height);
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
@@ -732,10 +772,24 @@ export async function developFrame(source, crop, { flash = true, mirrored = fals
       ctx.putImageData(done, 0, 0);
     }
 
-    const blob = await new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Couldn't develop the photo"))), "image/jpeg", JPEG_QUALITY));
-    return { blob, width, height };
+    const blob = await toJpeg(canvas, JPEG_QUALITY);
+    return { blob, thumb: await smallCopy(canvas), width, height };
   } finally {
     canvas.width = canvas.height = 0;
+  }
+}
+
+/**
+ * The same, from a JPEG of what the camera saw: { photo, thumb, width,
+ * height }, the pictures as JPEG bytes.
+ */
+export async function developJpeg(jpeg, look) {
+  const frame = await createImageBitmap(new Blob([jpeg], { type: "image/jpeg" }));
+  try {
+    const { blob, thumb, width, height } = await developFrame(frame, { x: 0, y: 0, w: frame.width, h: frame.height }, look);
+    return { photo: await blob.arrayBuffer(), thumb: await thumb.arrayBuffer(), width, height };
+  } finally {
+    frame.close();
   }
 }
 

@@ -3,28 +3,29 @@
 // default. The rules hold the line: photos are unreadable before developAt,
 // and each shot is tied to the shooter's count so 27 means 27.
 import {
-  arrayRemove, arrayUnion, collection, deleteDoc, doc, getDoc, getDocs, increment, limit, orderBy, query,
-  serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
+  arrayRemove, arrayUnion, collection, deleteDoc, disableNetwork, doc, enableNetwork, getDoc, getDocsFromServer, limit, orderBy,
+  query, serverTimestamp, setDoc, Timestamp, updateDoc, where,
 } from "firebase/firestore";
 import { db } from "@/firebase";
 import { me, snapToList, tsMillis } from "./core.js";
 import { myProfile } from "./users.js";
-import { deleteCloudMedia, uploadRollShot } from "./uploads.js";
-import { deleteInline } from "./posts.js";
-import { assertSafe, CHECK_FAILED } from "@/lib/safety/imageCheck";
+import { forgetShots, removeShotFiles, SHOTS_PER_PERSON } from "./rollShots.js";
 import { dataUrlBlob, fetchInline, isInline } from "@/lib/media";
 import { forget, pushRollDeveloped, remind } from "@/lib/push.js";
 import { siteOrigin } from "@/lib/native.js";
-import { createQueue } from "@/lib/shotQueue.js";
-import { backgroundTurn } from "@/lib/camera/flashSync";
+import { within } from "@/lib/within";
 
-export const SHOTS_PER_PERSON = 27;
 export const MAX_MEMBERS = 50;
 export const DEVELOP_HOUR = 9;
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
 
 const rollRef = (id) => doc(db, "rolls", id);
+
+// With no connection Firestore waits for one rather than failing, so each
+// thing here gets this long before whoever asked for it is told. (And lists
+// come from the server: with no connection, the rest would look like none.)
+const soon = (work) => within(15_000, work);
 
 /** The next 9am at least `gapHours` after `fromMs`, in the device's time zone. */
 export function nextDevelopAt(fromMs = Date.now(), gapHours = 4) {
@@ -84,67 +85,86 @@ export function rollIdFromLink(text, origin = window.location.origin) {
   return url.pathname.match(/^\/rolls\/([A-Za-z0-9_-]{6,64})\/?$/)?.[1] || null;
 }
 
+// A roll that's being started: trying again on a bad connection waits for
+// the same one, rather than starting a second.
+let starting = null;
+
 /** `film` is "colour" or "mono" (black and white), for every photo on the roll. */
 export async function createRoll({ title, developAt, gatheringId = "", film = "colour" }) {
-  const profile = await myProfile();
-  const ref_ = doc(collection(db, "rolls"));
-  const roll = {
-    title: title.trim().slice(0, 60),
-    ownerId: me(),
-    ownerName: profile?.username || "",
-    gatheringId: gatheringId || "",
-    film: film === "mono" ? "mono" : "colour",
-    members: [me()],
-    open: true,
-    photoCount: 0,
-    developAt: Timestamp.fromMillis(developAt),
-    createdAt: serverTimestamp(),
-  };
-  await setDoc(ref_, roll);
-  remind("roll", ref_.id).catch(() => {});
-  return { id: ref_.id, ...roll, createdAt: Timestamp.now() };
+  const key = JSON.stringify([me(), title, developAt, gatheringId, film]);
+  if (starting?.key !== key) {
+    const profile = await soon(myProfile());
+    if (!profile?.username) throw new Error("Your profile hasn't loaded yet.");
+    const ref_ = doc(collection(db, "rolls"));
+    const roll = {
+      title: title.trim().slice(0, 60),
+      ownerId: me(),
+      ownerName: profile.username,
+      gatheringId: gatheringId || "",
+      film: film === "mono" ? "mono" : "colour",
+      members: [me()],
+      open: true,
+      photoCount: 0,
+      developAt: Timestamp.fromMillis(developAt),
+      createdAt: serverTimestamp(),
+    };
+    const mine = { key, roll: { id: ref_.id, ...roll, createdAt: Timestamp.now() }, saved: setDoc(ref_, roll) };
+    const done = () => { if (starting === mine) starting = null; };
+    mine.saved.then(done, done);
+    starting = mine;
+  }
+  const { roll, saved } = starting;
+  await soon(saved);
+  remind("roll", roll.id).catch(() => {});
+  return roll;
 }
 
+/** A roll, or null if there isn't one. */
 export async function fetchRoll(id) {
-  const snap = await getDoc(rollRef(id));
+  const snap = await soon(getDoc(rollRef(id)));
   return snap.exists() ? { id: snap.id, ...snap.data() } : null;
 }
 
 /** Rolls you're in, developing soonest first, then the most recently developed. */
 export async function fetchMyRolls() {
   if (!me()) return [];
-  const list = snapToList(await getDocs(query(collection(db, "rolls"), where("members", "array-contains", me()), limit(100))));
-  const now = Date.now();
+  return sortRolls(snapToList(await soon(getDocsFromServer(query(collection(db, "rolls"), where("members", "array-contains", me()), limit(100))))));
+}
+
+/** Developing soonest first, then the most recently developed. */
+export function sortRolls(list, now = Date.now()) {
   const live = list.filter((r) => !isDeveloped(r, now)).sort((a, b) => tsMillis(a.developAt) - tsMillis(b.developAt));
   const done = list.filter((r) => isDeveloped(r, now)).sort((a, b) => tsMillis(b.developAt) - tsMillis(a.developAt));
   return [...live, ...done];
 }
 
 export async function joinRoll(roll) {
-  await updateDoc(rollRef(roll.id), { members: arrayUnion(me()) });
+  await soon(updateDoc(rollRef(roll.id), { members: arrayUnion(me()) }));
   remind("roll", roll.id).catch(() => {});
 }
 
+/** Shots of yours that haven't saved yet go too. */
 export async function leaveRoll(roll) {
-  await updateDoc(rollRef(roll.id), { members: arrayRemove(me()) });
+  await soon(updateDoc(rollRef(roll.id), { members: arrayRemove(me()) }));
+  forgetShots((shot) => shot.rollId === roll.id).catch(() => {});
   forget("roll", roll.id);
 }
 
 /** Owner only. Their photos stay unless the owner deletes them. */
 export async function removeFromRoll(roll, uid) {
-  await updateDoc(rollRef(roll.id), { members: arrayRemove(uid) });
+  await soon(updateDoc(rollRef(roll.id), { members: arrayRemove(uid) }));
 }
 
 export async function updateRoll(roll, fields) {
   const allowed = {};
   if ("title" in fields) allowed.title = fields.title.trim().slice(0, 60);
   if ("open" in fields) allowed.open = !!fields.open;
-  await updateDoc(rollRef(roll.id), allowed);
+  await soon(updateDoc(rollRef(roll.id), allowed));
 }
 
 /** Whoever started it (or Mesh staff, for testing): shooting ends and everyone sees every photo now. */
 export async function developRollNow(roll) {
-  await updateDoc(rollRef(roll.id), { developAt: serverTimestamp() });
+  await soon(updateDoc(rollRef(roll.id), { developAt: serverTimestamp() }));
   // Everyone's "developed" notification goes out now rather than at the old time.
   pushRollDeveloped(roll.id);
 }
@@ -154,31 +174,23 @@ export async function deleteRoll(roll) {
   // Nobody can read a roll's photos until it develops, its owner included.
   // So one deleted while it's still shooting develops first: otherwise
   // everyone's photos would be left behind with no roll to find them by.
-  if (!isDeveloped(roll)) await updateDoc(rollRef(roll.id), { developAt: serverTimestamp() }).catch(() => {});
-  const photos = await getDocs(query(collection(db, "rolls", roll.id, "photos"), limit(2000))).catch(() => null);
-  for (const d of photos?.docs || []) {
-    const p = d.data();
-    await deleteDoc(d.ref).catch(() => {});
-    if (p.authorId === me()) await removeImage(p.url);
-  }
-  const shots = await getDocs(query(collection(db, "rolls", roll.id, "shots"), limit(100))).catch(() => null);
-  for (const d of shots?.docs || []) await deleteDoc(d.ref).catch(() => {});
-  await deleteDoc(rollRef(roll.id));
+  if (!isDeveloped(roll)) await soon(updateDoc(rollRef(roll.id), { developAt: serverTimestamp() }));
+  const photos = (await soon(getDocsFromServer(query(collection(db, "rolls", roll.id, "photos"), limit(2000))))).docs;
+  const counts = (await soon(getDocsFromServer(query(collection(db, "rolls", roll.id, "shots"), limit(100))))).docs;
+  // All at once: a full roll one after another would take minutes.
+  await within(120_000, Promise.all([...photos, ...counts].map((d) => deleteDoc(d.ref))));
+  await forgetShots((shot) => shot.rollId === roll.id).catch(() => {});
+  await soon(deleteDoc(rollRef(roll.id)));
+  for (const d of photos) if (d.data().authorId === me()) removeShotFiles(d.data()).catch(() => {});
   forget("roll", roll.id);
   // Everyone else's "it has developed" reminder goes too (the push Worker
   // drops them once it sees the roll is gone).
   pushRollDeveloped(roll.id);
 }
 
-/** How many of your 27 you've used. */
-export async function fetchMyShotCount(rollId) {
-  const snap = await getDoc(doc(db, "rolls", rollId, "shots", me())).catch(() => null);
-  return snap?.exists() ? snap.data().count || 0 : 0;
-}
-
 /** Your own photos in a roll, for downloading your data and deleting your account. */
 export async function fetchMyRollPhotos(rollId) {
-  return snapToList(await getDocs(query(collection(db, "rolls", rollId, "photos"), where("authorId", "==", me()), limit(SHOTS_PER_PERSON))));
+  return snapToList(await getDocsFromServer(query(collection(db, "rolls", rollId, "photos"), where("authorId", "==", me()), limit(SHOTS_PER_PERSON))));
 }
 
 /** A roll photo as a File, to post, save or share. */
@@ -200,89 +212,33 @@ export async function rollPhotoFile(photo, name = `roll-${photo.id}.jpg`) {
 export const pickedRollFiles = (photos, picked) =>
   Promise.all(picked.map((id) => rollPhotoFile(photos.find((p) => p.id === id))));
 
+/** When a roll photo was taken, in ms. Older ones only say when they were saved. */
+export const shotAt = (photo) => tsMillis(photo.takenAt || photo.createdAt);
+
 /** Every photo, in the order they were taken. Only after it develops (the rules). */
 export async function fetchRollPhotos(rollId) {
   const q = query(collection(db, "rolls", rollId, "photos"), orderBy("createdAt", "asc"), limit(MAX_MEMBERS * SHOTS_PER_PERSON));
-  return snapToList(await getDocs(q));
-}
-
-async function removeImage(url) {
-  await deleteCloudMedia(url);
-  await deleteInline(url).catch(() => {});
+  const read = () => within(30_000, getDocsFromServer(q));
+  let snap;
+  try {
+    snap = await read();
+  } catch (err) {
+    if (err?.code !== "permission-denied") throw err;
+    // Asked a moment too soon (this phone's clock is a little ahead of
+    // Firestore's). A connection that's been refused stays refused, so ask
+    // again on a new one.
+    await new Promise((resolve) => setTimeout(resolve, 4000));
+    await disableNetwork(db);
+    await enableNetwork(db);
+    snap = await read();
+  }
+  return snapToList(snap).sort((a, b) => shotAt(a) - shotAt(b));
 }
 
 /** The photo's author, or the roll's owner. The image goes when its author removes it. */
 export async function deleteRollPhoto(roll, photo) {
-  await deleteDoc(doc(db, "rolls", roll.id, "photos", photo.id));
-  if (photo.authorId === me()) await removeImage(photo.url);
-}
-
-// Shooting: shots are developed on the device, checked, uploaded and filed
-// one at a time in the background, so the camera is ready again at once and
-// leaving the camera doesn't lose anything still saving. A shot that can't
-// be saved for want of a connection waits and is tried again
-// (lib/shotQueue.js): reception is often poor exactly where rolls get shot.
-
-const listeners = new Set();
-let state = { saving: 0, waiting: false, failed: 0, lastError: "" };
-const emit = () => listeners.forEach((l) => l(state));
-
-/** `listener({ saving, waiting, failed, lastError })` now and on each change: shots not yet saved, and whether they're waiting for a connection. */
-export function onShotQueue(listener) {
-  listeners.add(listener);
-  listener(state);
-  return () => listeners.delete(listener);
-}
-
-async function fileShot({ roll, blob, width, height }) {
-  const file = new File([blob], `roll-${Date.now()}.jpg`, { type: "image/jpeg" });
-  // The check is heavy, so it waits while another shot is being taken.
-  await backgroundTurn();
-  await assertSafe(file);
-  const { url } = await uploadRollShot(file);
-  const profile = await myProfile();
-  const photoRef = doc(collection(db, "rolls", roll.id, "photos"));
-  const batch = writeBatch(db);
-  batch.set(photoRef, { authorId: me(), authorName: profile?.username || "", url, width, height, createdAt: serverTimestamp() });
-  batch.set(doc(db, "rolls", roll.id, "shots", me()), { count: increment(1), last: photoRef.id }, { merge: true });
-  batch.update(rollRef(roll.id), { photoCount: increment(1) });
-  try { await batch.commit(); }
-  catch (err) { await removeImage(url); throw err; }
-}
-
-// Failures that may pass: no connection for the upload or for the image
-// check's own download, or a server that's busy. A refusal (the roll has
-// developed, the 27 are used, the photo isn't allowed) never will.
-const mayPass = (err) => err?.retryable === true || err?.message === CHECK_FAILED || err?.code === "unavailable";
-// About two minutes of trying with a connection that keeps failing; with
-// none at all, each wait lasts until there's one again (up to ten minutes).
-const RETRY_WAITS = [2000, 5000, 10000, 20000, 30000, 60000];
-const OFFLINE_WAIT = 10 * 60000;
-function pause(ms) {
-  return new Promise((resolve) => {
-    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
-    const done = () => { clearTimeout(timer); window.removeEventListener("online", done); resolve(); };
-    const timer = setTimeout(done, offline ? OFFLINE_WAIT : ms);
-    if (offline) window.addEventListener("online", done);
-  });
-}
-
-const shots = createQueue({
-  run: fileShot,
-  retryable: mayPass,
-  waits: RETRY_WAITS,
-  pause,
-  onChange: (s) => { state = { ...state, ...s }; emit(); },
-});
-
-/** Adds a developed shot to the queue. `onFail` hands the shot back if it can't be saved. */
-export function queueShot(roll, { blob, width, height }, onFail) {
-  shots.add({ roll, blob, width, height }, (err) => {
-    state = { ...state, failed: state.failed + 1, lastError: err?.name === "UnsafeImageError" ? err.message : err?.code === "permission-denied"
-      ? "That shot wasn't saved: the roll may have developed, or you're out of shots."
-      : "A shot didn't save. Check your connection." };
-    onFail?.(err);
-  });
+  await soon(deleteDoc(doc(db, "rolls", roll.id, "photos", photo.id)));
+  if (photo.authorId === me()) removeShotFiles(photo).catch(() => {});
 }
 
 // Seen developed rolls, so "your roll developed" shows once per device.

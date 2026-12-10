@@ -1,4 +1,5 @@
 import { createElement, lazy, type ComponentType } from "react";
+import { reloadIfNew } from "./reload";
 
 type Module<P> = { default: ComponentType<P> };
 
@@ -23,7 +24,12 @@ export function lazyPage<P extends Record<string, any> = Record<string, any>>(lo
     );
     return pending;
   };
-  const Lazy = lazy(preload);
+  // It didn't arrive: if Mesh is about to reload into a new version, the
+  // page stays loading until it does, rather than flashing an error.
+  const Lazy = lazy(() => preload().catch(async (err: unknown) => {
+    if (await reloadIfNew()) return new Promise<never>(() => {});
+    throw err;
+  }));
   const Page = (props: P) => createElement((mod ? mod.default : Lazy) as ComponentType<P>, props);
   return Object.assign(Page, { preload });
 }

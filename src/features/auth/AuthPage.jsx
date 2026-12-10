@@ -104,8 +104,10 @@ export default function AuthPage({ initialMode = "login", pendingUser: signedInU
   // Signed in without a profile yet: on to step two.
   const afterSignIn = async (cred) => {
     if (!cred) return; // redirecting to the provider
-    const profile = await fetchProfile(cred.user.uid).catch(() => null);
-    if (!profile) setPendingUser(cred.user);
+    // Only someone who really has no profile: one that couldn't be read is
+    // sorted out as Mesh opens (App.jsx).
+    const profile = await fetchProfile(cred.user.uid).catch(() => undefined);
+    if (profile === null) setPendingUser(cred.user);
   };
 
   // Finishes a sign-in that went to the provider's page and back (a blocked

@@ -5,6 +5,7 @@ import { fetchGroups, fetchMembership, leaveGroup, deleteGroup } from "./circles
 import { me, snapToList } from "./core.js";
 import { deleteEvent, setRsvp } from "./events.js";
 import { deleteMyActivity, fetchMyActivity } from "./staff.js";
+import { forgetShots } from "./rollShots.js";
 import { deleteRoll, fetchMyRollPhotos, fetchMyRolls, leaveRoll } from "./rolls.js";
 import { deletePushData } from "@/lib/push.js";
 import { clearThought, fetchThoughts } from "./chats.js";
@@ -153,11 +154,14 @@ export async function deleteMyAccountData() {
     if (event && event.hostId !== uid) await setRsvp(event, status, status).catch(() => {});
   }
   await deleteMyActivity();
-  // Rolls: ones you started go with everything in them; elsewhere, your photos go and you leave.
+  // Rolls: ones you started go with everything in them; elsewhere, your photos
+  // go and you leave. So do shots waiting on this phone to be saved.
+  await forgetShots((shot) => shot.uid === uid).catch(() => {});
   for (const r of await fetchMyRolls().catch(() => [])) {
     if (r.ownerId === uid) { await deleteRoll(r).catch(() => {}); continue; }
     for (const p of await fetchMyRollPhotos(r.id).catch(() => [])) await deleteDoc(doc(db, "rolls", r.id, "photos", p.id)).catch(() => {});
     await leaveRoll(r).catch(() => {});
+    await deleteDoc(doc(db, "rolls", r.id, "shots", uid)).catch(() => {});
   }
   for (const a of (await fetchMyAppeals().catch(() => [])).filter((x) => x.status === "open")) {
     await deleteDoc(doc(db, "appeals", a.id)).catch(() => {});

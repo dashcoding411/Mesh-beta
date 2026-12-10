@@ -1,10 +1,18 @@
 import { initializeApp } from "firebase/app";
 import {
-  browserLocalPersistence, browserPopupRedirectResolver, browserSessionPersistence, indexedDBLocalPersistence, initializeAuth,
+  browserLocalPersistence, browserPopupRedirectResolver, browserSessionPersistence, connectAuthEmulator, indexedDBLocalPersistence,
+  initializeAuth,
 } from "firebase/auth";
-import { initializeFirestore } from "firebase/firestore";
+import { connectFirestoreEmulator, initializeFirestore } from "firebase/firestore";
+import { keepToken, keptToken } from "@/lib/botCheckToken";
 import { isNativeApp } from "@/lib/native";
 import { recaptchaReady } from "@/lib/recaptcha";
+import { within } from "@/lib/within";
+import { withoutIndexedDB } from "@/lib/withoutIndexedDB";
+
+// `npm run dev:local` tests against Firebase's emulators on this computer
+// (docs/architecture.md), so nothing touches the real project.
+const EMULATORS = import.meta.env.DEV && import.meta.env.VITE_EMULATORS === "on";
 
 // Where Google and Apple sign-in run. On joinmesh.social it should be the
 // site itself: Safari blocks the cross-site storage the firebaseapp.com
@@ -27,7 +35,7 @@ export const sameSiteAuth = AUTH_DOMAIN !== FIREBASE_AUTH_DOMAIN;
 const firebaseConfig = {
   apiKey: "AIzaSyAjbyWWaYdJSdX4m3hTYcuhiroD_RHDiGI",
   authDomain: AUTH_DOMAIN,
-  projectId: "mesh-a293c",
+  projectId: EMULATORS ? "demo-mesh" : "mesh-a293c",
   storageBucket: "mesh-a293c.firebasestorage.app",
   messagingSenderId: "173524995677",
   appId: "1:173524995677:web:5635f47444ad2a6edd47b4",
@@ -35,6 +43,11 @@ const firebaseConfig = {
 };
 
 const app = initializeApp(firebaseConfig);
+// Firebase's own usage counter is kept in IndexedDB, and renewing a sign-in
+// waits for it, which can freeze Mesh on an iPhone (lib/withoutIndexedDB.ts).
+try {
+  withoutIndexedDB(() => /** @type {any} */ (app).container.getProvider("heartbeat").getImmediate());
+} catch { /* Firebase has changed inside: it'll use IndexedDB */ }
 
 // App Check (reCAPTCHA Enterprise). The site key is public. Enforcement is
 // configured in the console; set the key before enabling it.
@@ -57,9 +70,13 @@ const APP_CHECK_PROVIDER = import.meta.env.VITE_APPCHECK_PROVIDER || "enterprise
 // connection), every request waits on it forever. So Mesh loads it itself,
 // with a limit (lib/recaptcha.ts), and only turns App Check on once
 // reCAPTCHA is ready; if it never is, App Check stays off for the visit
-// rather than freezing Mesh.
+// rather than freezing Mesh. Getting a token has a limit too, for a bad
+// connection later on, and tokens are kept in local storage because
+// IndexedDB, where Firebase would put them, can freeze on an iPhone.
 // App Check isn't enforced yet, so requests without a token still go
 // through (counted as unverified).
+// How long a request waits for a token before going without.
+const TOKEN_TIME = 8000;
 /** @type {Promise<{ appCheck: import("firebase/app-check").AppCheck, getToken: typeof import("firebase/app-check").getToken } | null> | null} */
 let appCheckStarting = null;
 /**
@@ -76,7 +93,7 @@ export function releaseAppCheck({ warm = false } = {}) {
 }
 
 async function startAppCheck() {
-  if (!APP_CHECK_SITE_KEY || typeof window === "undefined" || isNativeApp) return null;
+  if (!APP_CHECK_SITE_KEY || typeof window === "undefined" || isNativeApp || EMULATORS) return null;
   // Local dev uses a registered debug token from .env.local (dev builds only).
   if (import.meta.env.DEV && import.meta.env.VITE_APPCHECK_DEBUG_TOKEN) {
     self.FIREBASE_APPCHECK_DEBUG_TOKEN = import.meta.env.VITE_APPCHECK_DEBUG_TOKEN;
@@ -90,12 +107,21 @@ async function startAppCheck() {
     console.warn("App Check is off for this visit: reCAPTCHA didn't load.");
     return null;
   }
-  const appCheck = initializeAppCheck(app, {
-    provider: enterprise
-      ? new ReCaptchaEnterpriseProvider(APP_CHECK_SITE_KEY)
-      : new ReCaptchaV3Provider(APP_CHECK_SITE_KEY),
+  let first = true;
+  class Provider extends (enterprise ? ReCaptchaEnterpriseProvider : ReCaptchaV3Provider) {
+    async getToken() {
+      const kept = first ? keptToken() : null;
+      first = false;
+      if (kept) return kept;
+      const token = await within(TOKEN_TIME, super.getToken());
+      keepToken(token);
+      return token;
+    }
+  }
+  const appCheck = withoutIndexedDB(() => initializeAppCheck(app, {
+    provider: new Provider(APP_CHECK_SITE_KEY),
     isTokenAutoRefreshEnabled: true,
-  });
+  }));
   return { appCheck, getToken };
 }
 
@@ -149,6 +175,11 @@ export const db = initializeFirestore(app, {
   experimentalAutoDetectLongPolling: true,
   useFetchStreams: false,
 });
+
+if (EMULATORS) {
+  connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+  connectFirestoreEmulator(db, "127.0.0.1", 8085);
+}
 
 // Storage is lazy-loaded (off on the Spark plan). The 8s retry cap applies
 // to reads such as the availability probe.

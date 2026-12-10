@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Check, RotateCcw, X } from "lucide-react";
 import { openWatch } from "@/data";
 import { navigate } from "@/lib/router";
+import { holdReload } from "@/app/reload";
 import { cancelUpload, dismissUpload, retryUpload, useUploads } from "./uploadJobs";
 import Button from "@/components/ui/Button";
 import IconButton from "@/components/ui/IconButton";
@@ -32,7 +33,8 @@ export default function UploadStatus() {
     if (!uploading) return undefined;
     const warn = (e) => { e.preventDefault(); e.returnValue = ""; };
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
+    const release = holdReload();
+    return () => { window.removeEventListener("beforeunload", warn); release(); };
   }, [uploading]);
 
   if (!jobs.length) return null;

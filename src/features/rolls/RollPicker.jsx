@@ -3,8 +3,8 @@ import { Aperture, ArrowLeft, Check, ChevronRight } from "lucide-react";
 import { fetchMyRolls, fetchRollPhotos, isDeveloped, me, pickedRollFiles, tsMillis, MAX_SLIDES } from "@/data";
 import Dialog from "@/components/ui/Dialog";
 import Button from "@/components/ui/Button";
-import MediaImg from "@/components/ui/MediaImg";
-import { EmptyState, Skeleton } from "@/components/ui/States";
+import { EmptyState, ErrorState, Skeleton } from "@/components/ui/States";
+import RollPrint from "./RollPrint";
 
 /**
  * Roll photos to pick for a post: tap to add, tap again to take out. Each
@@ -32,8 +32,7 @@ export function PickablePhotos({ photos, picked, onChange, max = MAX_SLIDES, sel
           <li key={p.id}>
             <button type="button" onClick={() => toggle(p.id)} disabled={full} aria-pressed={on} aria-label={label}
               className="press relative block aspect-[3/4] w-full overflow-hidden rounded-[4px] bg-surface-2 disabled:opacity-40">
-              <MediaImg src={p.url} alt="" loading="lazy" placeholderClass="h-full w-full"
-                className={`h-full w-full object-cover transition-transform duration-standard ${on ? "scale-[0.9] rounded-[4px]" : ""}`} />
+              <RollPrint photo={p} className={`transition-transform duration-standard ${on ? "scale-[0.9] rounded-[4px]" : ""}`} />
               <span aria-hidden="true"
                 className={`absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full border-2 border-white text-[12px] font-bold tabular shadow ${on ? "bg-accent text-white" : "bg-black/25"}`}>
                 {on ? (numbered ? n + 1 : <Check size={14} strokeWidth={3} />) : ""}
@@ -64,21 +63,26 @@ export function RollPhotoPicker({ room = MAX_SLIDES, onClose, onPick }) {
   const [picked, setPicked] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [failed, setFailed] = useState(false); // the rolls, or a roll's photos, couldn't be fetched
+  const [attempt, setAttempt] = useState(0);
 
+  // Your developed rolls, then the photos on the one you pick.
   useEffect(() => {
     let live = true;
-    fetchMyRolls()
-      .then((list) => { if (live) setRolls(list.filter((r) => isDeveloped(r) && (r.photoCount || 0) > 0)); })
-      .catch(() => { if (live) setRolls([]); });
+    (roll
+      ? fetchRollPhotos(roll.id).then((list) => { if (live) setPhotos(list); })
+      : fetchMyRolls().then((list) => { if (live) setRolls(list.filter((r) => isDeveloped(r) && (r.photoCount || 0) > 0)); })
+    ).catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
-  }, []);
+  }, [roll, attempt]);
 
   const openRoll = (r) => {
     setRoll(r);
     setPhotos(null);
     setPicked([]);
-    fetchRollPhotos(r.id).then(setPhotos).catch(() => setPhotos([]));
+    setFailed(false);
   };
+  const retry = () => { setFailed(false); setAttempt((n) => n + 1); };
   const add = async () => {
     setBusy(true);
     setError("");
@@ -93,7 +97,7 @@ export function RollPhotoPicker({ room = MAX_SLIDES, onClose, onPick }) {
           <OthersNote photos={photos} picked={picked} />
           {error && <p className="text-caption text-danger-text" role="alert">{error}</p>}
           <div className="flex items-center gap-3">
-            <Button variant="ghost" icon={ArrowLeft} onClick={() => setRoll(null)}>Rolls</Button>
+            <Button variant="ghost" icon={ArrowLeft} onClick={() => openRoll(null)}>Rolls</Button>
             <span className="flex-1 text-caption text-fg-subtle tabular">{picked.length} of up to {room}</span>
             <Button variant="primary" icon={Check} disabled={!picked.length} loading={busy} onClick={add}>
               Add {picked.length || ""} {picked.length === 1 ? "photo" : "photos"}
@@ -101,7 +105,10 @@ export function RollPhotoPicker({ room = MAX_SLIDES, onClose, onPick }) {
           </div>
         </div>
       ) : null}>
-      {!roll && rolls === null && <div className="space-y-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-16 !rounded-card" />)}</div>}
+      {failed && (roll ? photos : rolls) === null && (
+        <ErrorState compact title={roll ? "Couldn't load the photos" : "Couldn't load your rolls"} onRetry={retry} />
+      )}
+      {!failed && !roll && rolls === null && <div className="space-y-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-16 !rounded-card" />)}</div>}
       {!roll && rolls?.length === 0 && (
         <EmptyState compact icon={Aperture} title="No developed rolls yet" body="Photos from your developed rolls show here." />
       )}
@@ -124,7 +131,7 @@ export function RollPhotoPicker({ room = MAX_SLIDES, onClose, onPick }) {
           ))}
         </ul>
       )}
-      {roll && photos === null && <div className="grid grid-cols-3 gap-1">{Array.from({ length: 9 }, (_, i) => <Skeleton key={i} className="aspect-[3/4] !rounded-[4px]" />)}</div>}
+      {!failed && roll && photos === null && <div className="grid grid-cols-3 gap-1">{Array.from({ length: 9 }, (_, i) => <Skeleton key={i} className="aspect-[3/4] !rounded-[4px]" />)}</div>}
       {roll && photos?.length === 0 && <EmptyState compact icon={Aperture} title="No photos in this roll" />}
       {roll && photos?.length > 0 && (
         <>

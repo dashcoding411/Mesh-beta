@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { Aperture, ChevronRight, ClipboardPaste, Plus, ScanQrCode, ZapOff } from "lucide-react";
 import {
-  createRoll, developChoices, developLabel, countdownLabel, fetchMyRolls, isDeveloped, rollIdFromLink, rollSeen, SHOTS_PER_PERSON, tsMillis,
+  createRoll, developChoices, developLabel, countdownLabel, isDeveloped, rollIdFromLink, rollSeen, SHOTS_PER_PERSON, tsMillis,
 } from "@/data";
+import { isIOS } from "@/lib/install";
 import { authPath, navigate } from "@/lib/router";
 import { checkName } from "@/lib/safety/moderation";
 import { useShell } from "@/app/shell/ShellContext";
@@ -16,6 +17,7 @@ import { ErrorState, Skeleton } from "@/components/ui/States";
 import { stampText, STAMP_COLOR } from "@/lib/camera/stamp";
 import SevenSeg from "./SevenSeg";
 import HelpLink from "@/components/ui/HelpLink";
+import { refreshMyRolls, rememberedRolls } from "./myRolls";
 import RollPage from "./RollPage";
 import RollScanner from "./RollScanner";
 
@@ -29,13 +31,15 @@ export default function Rolls({ rollId }) {
 
 // A computer is a mouse or trackpad that can hover, whatever the window's
 // size. Screen width would be wrong: a phone turned sideways is wider than
-// many laptops' breakpoint, and must stay in the camera.
+// many laptops' breakpoint, and must stay in the camera. And some phones say
+// they have a mouse (Samsung's with a pen do), so they're asked by name first.
 const COMPUTER = "(hover: hover) and (pointer: fine)";
+const handheld = () => isIOS() || /Android|Mobile/i.test(navigator.userAgent);
 function useDesktop() {
-  const [computer, setComputer] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.(COMPUTER).matches);
+  const [computer, setComputer] = useState(() => !handheld() && !!window.matchMedia?.(COMPUTER).matches);
   useEffect(() => {
     const mq = window.matchMedia?.(COMPUTER);
-    if (!mq) return undefined;
+    if (!mq || handheld()) return undefined;
     const on = () => setComputer(mq.matches);
     mq.addEventListener("change", on);
     return () => mq.removeEventListener("change", on);
@@ -71,13 +75,14 @@ function PhoneOnly() {
 
 function RollsHome() {
   const { guest, needsAccount } = useShell();
-  const [rolls, setRolls] = useState(guest ? [] : null);
+  // As they were last time, until they've been fetched.
+  const [rolls, setRolls] = useState(() => (guest ? [] : rememberedRolls()));
   const [error, setError] = useState(false);
   const [creating, setCreating] = useState(() => new URLSearchParams(window.location.search).get("new") === "1");
 
   const load = useCallback(async () => {
     if (guest) return;
-    try { setRolls(await fetchMyRolls()); setError(false); } catch { setError(true); }
+    try { setRolls(await refreshMyRolls()); setError(false); } catch { setError(true); }
   }, [guest]);
   useEffect(() => { (async () => { await load(); })(); }, [load]);
 
@@ -94,7 +99,7 @@ function RollsHome() {
         <div className="mx-auto max-w-2xl px-4 pb-16 pt-4 md:px-6">
           <Intro onStart={start} compact={!!rolls?.length} guest={guest} />
           {!guest && <JoinRoll />}
-          {error && <ErrorState title="Couldn't load your rolls" onRetry={() => { setError(false); setRolls(null); load(); }} />}
+          {error && rolls === null && <ErrorState title="Couldn't load your rolls" onRetry={() => { setError(false); load(); }} />}
           {!error && rolls === null && <div className="mt-6 space-y-3">{[0, 1].map((i) => <Skeleton key={i} className="h-28 !rounded-card" />)}</div>}
           {live.length > 0 && (
             <section aria-labelledby="rolls-live" className="mt-8">

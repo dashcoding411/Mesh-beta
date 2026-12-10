@@ -3,8 +3,8 @@ import { onAuthStateChanged } from "firebase/auth";
 
 import { auth, releaseAppCheck } from "@/firebase";
 import {
-  setPresenceHidden, tidyStoryViewers, openWatch, fetchOwnProfile, fetchBlocked, fetchMyPrefs, followsMe, setMuted,
-  listenNotifications, removeMyReposts, staffRole, loadAppealAllowances, recordActivity, fetchMyRolls, isDeveloped,
+  setPresenceHidden, tidyStoryViewers, openWatch, fetchBlocked, fetchMyPrefs, followsMe, setMuted,
+  listenNotifications, removeMyReposts, staffRole, loadAppealAllowances, recordActivity, isDeveloped,
   rollSeen, tsMillis,
 } from "@/data";
 import { finishGoogleDirect, googleReturning, lostSession, noteSignedIn, restoreSession, syncVerifiedToken } from "@/lib/auth";
@@ -21,7 +21,7 @@ import { clearSnapshots, readSnapshot, saveSnapshot } from "@/lib/snapshot";
 import { useTimeMeter } from "@/lib/timeMeter";
 
 import { Splash } from "@/components/ui/LogoMark";
-import { Loading } from "@/components/ui/States";
+import { ErrorState, Loading } from "@/components/ui/States";
 import { useToast } from "@/components/ui/toast-context";
 import { ExternalLinkDialog } from "@/components/ui/ExternalLink";
 import LockScreen from "@/features/brick/LockScreen";
@@ -29,7 +29,10 @@ import UploadStatus from "@/features/composer/UploadStatus";
 import { JoinDialog } from "@/features/auth/JoinPrompt";
 import SuspensionBanner from "@/features/moderation/SuspensionBanner";
 import NotificationBanner from "@/features/notifications/NotificationBanner";
+import { rollBeingJoined } from "@/features/rolls/joining";
+import { refreshMyRolls } from "@/features/rolls/myRolls";
 import RollReady from "@/features/rolls/RollReady";
+import { useSavingShots } from "@/features/rolls/useSavingShots";
 import StoryOpener from "@/features/stories/StoryOpener";
 
 import BottomNav from "./shell/BottomNav";
@@ -49,7 +52,8 @@ import {
   AgeGate, AuthPage, CallScreen, Circles, Composer, FlicksHome, IncomingCall, InterestsDialog, Messages, News,
   Notifications, PostViewer, Profile, Rolls, Search, Tour, UserProfile, VerifyContact, Watch, WelcomeLazy, WhatsOn,
 } from "./pages";
-import { ACCOUNT_COPY_MS, NEEDS_CONTACT, followingFor } from "./session";
+import { holdReload } from "./reload";
+import { ACCOUNT_COPY_MS, NEEDS_CONTACT, followingFor, ownProfile } from "./session";
 import Shortcuts from "./Shortcuts";
 import StorageNotice from "./StorageNotice";
 import UpdateBanner from "./UpdateBanner";
@@ -62,6 +66,7 @@ export default function App() {
   const [finishingSignIn] = useState(googleReturning);
   const [user, setUser] = useState(null);
   const [profile, setProfile] = useState(null);
+  const [unreachable, setUnreachable] = useState(false); // signed in, but the account couldn't be read
   const [following, setFollowing] = useState(new Set());
   const [blocked, setBlocked] = useState(new Set());
   const [interests, setInterests] = useState([]);
@@ -112,7 +117,7 @@ export default function App() {
           // An under-16 sign-up that just ended goes back to say why; everyone else goes Home.
           if (!u) { clearSnapshots(); return window.location.replace(justAgeLocked() ? "/signup" : "/"); }
           noteSignedIn(u.uid);
-          if (await fetchOwnProfile(u.uid).catch(() => null)) return window.location.replace(afterAuthPath());
+          if (await ownProfile(u.uid) !== null) return window.location.replace(afterAuthPath());
           // Signed in without a profile: sign-up continues.
           setProfile(null);
           setUser(u);
@@ -136,7 +141,7 @@ export default function App() {
         // bring it up to date. Anything that can't be read keeps the copy.
         const copy = readSnapshot(`me:${u.uid}`, ACCOUNT_COPY_MS);
         if (copy?.profile) { applyAccount(copy); setAuthReady(true); }
-        const profileP = fetchOwnProfile(u.uid).catch(() => undefined);
+        const profileP = ownProfile(u.uid);
         const [p, f, b, prefs] = await Promise.all([
           profileP,
           followingFor(u.uid, copy, profileP),
@@ -150,6 +155,7 @@ export default function App() {
           blocked: b ?? copy?.blocked ?? [],
           prefs: prefs ?? copy?.prefs ?? { interests: [] },
         });
+        setUnreachable(p === undefined && !copy?.profile);
         // Private accounts can't have public reposts (older ones are removed).
         if (p?.isPrivate) removeMyReposts().catch(() => {});
         // Prompt once per account per device.
@@ -361,7 +367,7 @@ export default function App() {
   useEffect(() => {
     if (!signedIn) return undefined;
     let live = true;
-    const check = () => fetchMyRolls().then((list) => {
+    const check = () => refreshMyRolls().then((list) => {
       if (!live) return;
       const now = Date.now();
       const fresh = list.find((r) => isDeveloped(r, now) && now - tsMillis(r.developAt) < 3 * 86400000 && !rollSeen(r.id) && (r.photoCount || 0) > 0) || null;
@@ -373,6 +379,17 @@ export default function App() {
     const t = setInterval(check, 10 * 60000);
     return () => { live = false; document.removeEventListener("visibilitychange", onVisible); clearInterval(t); };
   }, [signedIn, onRolls]);
+
+  // Roll shots save in the background, wherever in Mesh you are.
+  useSavingShots(signedIn);
+  // Someone who signed in from a roll's invite goes back to it.
+  useEffect(() => {
+    const id = signedIn && rollBeingJoined();
+    if (id) navigate(`/rolls/${encodeURIComponent(id)}`, { replace: true });
+  }, [signedIn]);
+  // Mesh doesn't reload itself in the middle of a call or a post.
+  const busyNow = !!call || !!composer;
+  useEffect(() => (busyNow ? holdReload() : undefined), [busyNow]);
 
   const shell = useMemo(() => ({
     profile, setProfile, following, setFollowing, blocked, setBlocked, inbox, openComposer, openDrawer, feedKey, role, workAccount,
@@ -442,6 +459,13 @@ export default function App() {
   // Both are the same element, so an email sign-up keeps its state when the
   // account is created and the profile is still to come.
   const enter = () => window.location.replace(afterAuthPath());
+  if (user && !profile && unreachable) {
+    return (
+      <div className="flex h-dvh items-center justify-center px-6">
+        <ErrorState title="Couldn't reach Mesh" body="Check your connection, then try again." onRetry={() => window.location.reload()} />
+      </div>
+    );
+  }
   if (user && !profile) return <Suspense fallback={<Splash />}><AuthPage pendingUser={user} onCreated={enter} /></Suspense>;
   // 16 and over only: accounts without a birth year are asked, and under-16s
   // can only download their data or delete the account.
@@ -551,7 +575,8 @@ export default function App() {
         <ExternalLinkDialog />
         <StoryOpener />
 
-        {interestsDialog && !workAccount && (
+        {/* Not over a roll: someone who's just joined one is there to shoot. */}
+        {interestsDialog && !workAccount && !(interestsDialog === "first" && onRolls) && (
           <InterestsDialog initial={interests} firstRun={interestsDialog === "first"}
             onClose={() => {
               try { localStorage.setItem(`mesh:asked-interests:${user.uid}`, "1"); } catch { /* storage blocked */ }

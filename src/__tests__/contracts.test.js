@@ -34,6 +34,14 @@ describe("app and security rules agree", () => {
     expect(rules).toContain(`matches('${whole}')`);
   });
 
+  it("on roll shots: how many each, and how long they have to save", () => {
+    const src = readFileSync(new URL("../data/rollShots.js", import.meta.url), "utf8");
+    const [, shots] = src.match(/SHOTS_PER_PERSON = (\d+)/);
+    const [, days] = src.match(/DAYS_TO_SAVE = (\d+)/);
+    expect(rules).toContain(`incomingData().count <= ${shots}`);
+    expect(rules).toContain(`request.time < r.developAt + duration.value(${days}, 'd')`);
+  });
+
   it("on the rate-limit stamps the app writes", () => {
     const allowed = rules.match(/match \/rateLimits\/\{uid\}[\s\S]*?keys\(\)\.hasOnly\(\[([^\]]*)\]/)[1]
       .split(",").map((k) => k.trim().replace(/'/g, ""));

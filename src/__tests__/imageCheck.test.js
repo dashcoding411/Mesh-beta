@@ -1,7 +1,7 @@
 // Where the image check draws its lines, from the classifier's scores
 // (Drawing, Hentai, Neutral, Porn, Sexy). No images involved.
 import { describe, expect, it } from "vitest";
-import { verdictOf, uploadProblem, UnsafeImageError, UNSAFE_PHOTO } from "@/lib/safety/imageCheck.js";
+import { isAnswer, verdictOf, uploadProblem, UnsafeImageError, UNSAFE_PHOTO } from "@/lib/safety/imageCheck.js";
 
 const scores = (o) => ["Drawing", "Hentai", "Neutral", "Porn", "Sexy"].map((className) => ({ className, probability: o[className] || 0 }));
 
@@ -23,6 +23,15 @@ describe("verdictOf", () => {
   it("refuses sexually suggestive images", () => {
     expect(verdictOf(scores({ Sexy: 0.85, Neutral: 0.15 }))).toBe("suggestive");
     expect(verdictOf(scores({ Sexy: 0.5, Porn: 0.4, Neutral: 0.1 }))).toBe("suggestive");
+  });
+});
+
+describe("isAnswer", () => {
+  it("tells a real answer from a broken graphics chip's", () => {
+    expect(isAnswer(scores({ Neutral: 0.95, Sexy: 0.04, Porn: 0.01 }))).toBe(true);
+    expect(isAnswer(scores({}))).toBe(false); // all zeros
+    expect(isAnswer([{ className: "Neutral", probability: NaN }])).toBe(false);
+    expect(isAnswer([])).toBe(false);
   });
 });
 

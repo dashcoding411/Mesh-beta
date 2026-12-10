@@ -3,7 +3,7 @@ import { Download, Share2 } from "lucide-react";
 import { COLLAGE_STYLES, collageFonts, collageMax, drawCollage } from "./collageLayout";
 import { downloadFile, shareFiles, slug } from "./rollExport";
 import { rollExportWays } from "./rollWays";
-import { tsMillis } from "@/data";
+import { shotAt, tsMillis } from "@/data";
 import Button from "@/components/ui/Button";
 import Dialog from "@/components/ui/Dialog";
 import Segmented from "@/components/ui/Segmented";
@@ -79,7 +79,7 @@ export default function Collage({ roll, photos, fileFor, onClose }) {
   // The date on the border: when the first of them was shot (or, failing
   // that, when the roll developed).
   const date = useMemo(() => {
-    const times = picked.map((p) => tsMillis(p.createdAt)).filter(Boolean);
+    const times = picked.map(shotAt).filter(Boolean);
     return new Date(times.length ? Math.min(...times) : tsMillis(roll.developAt));
   }, [picked, roll.developAt]);
 

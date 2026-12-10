@@ -4,6 +4,7 @@
 // NSFWJS (MobileNetV2), loaded only once someone picks an image. Admins can
 // also sweep recent posts for anything that got past it (Moderation).
 // AI-generated pictures and videos are turned away here too (lib/safety/aiMarkers).
+import { within } from "@/lib/within";
 import { aiMarker } from "./aiMarkers";
 
 export const UNSAFE_PHOTO = "This photo can't be posted. Mesh doesn't allow nudity or sexual images.";
@@ -36,6 +37,7 @@ export function verdictOf(predictions) {
 }
 
 let modelOnce = null;
+let onCpu = false;
 function model() {
   modelOnce ||= (async () => {
     const [tf, { load }, { MobileNetV2MidModel }] = await Promise.all([
@@ -44,6 +46,7 @@ function model() {
       import("nsfwjs/models/mobilenet_v2_mid"),
     ]);
     tf.enableProdMode();
+    if (onCpu) await tf.setBackend("cpu");
     return load("MobileNetV2Mid", { modelDefinitions: [MobileNetV2MidModel] });
   })();
   modelOnce.catch(() => { modelOnce = null; });
@@ -71,11 +74,49 @@ export function explicitScore(predictions) {
     (className === "Porn" || className === "Hentai" ? sum + probability : sum), 0);
 }
 
+// The classifier looks at 224 px, so a big photo is shrunk first: quicker,
+// and it keeps a 12-megapixel picture out of the graphics chip's memory.
+const LOOK_SIDE = 448;
+function shrink(el) {
+  const w = el.naturalWidth || el.width;
+  const h = el.naturalHeight || el.height;
+  const k = LOOK_SIDE / Math.max(w, h);
+  if (!(k < 1)) return el;
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(w * k));
+  canvas.height = Math.max(1, Math.round(h * k));
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(el, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+/** Whether these are a real answer: probabilities, which add up to one. */
+export function isAnswer(predictions) {
+  const sum = (predictions || []).reduce((n, { probability }) => n + probability, 0);
+  return Math.abs(sum - 1) < 0.05;
+}
+
+const ANSWER_TIME = 20_000;
+
 /** Class probabilities for an image element, canvas or URL (object, data or same-origin). */
 export async function classify(source) {
-  const net = await model();
-  const el = typeof source === "string" ? await loadImage(source) : source;
-  return net.classify(el);
+  const el = shrink(typeof source === "string" ? await loadImage(source) : source);
+  for (let again = true; ; again = false) {
+    const net = await model();
+    try {
+      const predictions = await within(ANSWER_TIME, net.classify(el));
+      if (!isAnswer(predictions)) throw new Error("The image check gave no answer.");
+      return predictions;
+    } catch (err) {
+      // A phone can take the graphics chip away from a page that's been left
+      // and come back to. It then never answers, or answers with nothing,
+      // which mustn't pass for a safe photo: start again without it.
+      modelOnce = null;
+      onCpu = true;
+      if (!again) throw err;
+    }
+  }
 }
 
 /** Verdict for an image element, canvas or URL. */
@@ -115,14 +156,15 @@ async function checkVideo(file) {
 
 const checked = new WeakMap(); // File -> Promise<verdict>
 
+async function checkPicture(file) {
+  const url = URL.createObjectURL(file);
+  try { return await checkImage(url); } finally { URL.revokeObjectURL(url); }
+}
+
 /** Verdict for a picked file (image or video), checked once per file. */
 export function checkFile(file) {
   if (!checked.has(file)) {
-    const run = file.type.startsWith("video/") ? checkVideo(file)
-      : (async () => {
-        const url = URL.createObjectURL(file);
-        try { return await checkImage(url); } finally { URL.revokeObjectURL(url); }
-      })();
+    const run = file.type.startsWith("video/") ? checkVideo(file) : checkPicture(file);
     run.catch(() => checked.delete(file));
     checked.set(file, run);
   }

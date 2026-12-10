@@ -4,6 +4,7 @@ import { isIOS, isStandalone } from "./install";
 import { googleAnswer } from "./googleAnswer";
 import { clearSnapshots } from "./snapshot";
 import { isNativeApp, nativeSignIn, siteOrigin } from "./native";
+import { replacePath, safeNext } from "./router";
 import {
   GoogleAuthProvider,
   OAuthProvider,
@@ -252,6 +253,9 @@ export async function finishGoogleDirect() {
     saved = JSON.parse(sessionStorage.getItem(DIRECT_KEY) || "null");
     sessionStorage.removeItem(DIRECT_KEY);
   } catch { /* storage blocked */ }
+  // Google always comes back to /login. Back to where they were, which says
+  // where they were going (a roll's invite, say).
+  if (saved?.back) replacePath(safeNext(saved.back));
   try {
     const answer = googleAnswer(fragment, saved);
     if (!answer || answer.cancelled) return null;

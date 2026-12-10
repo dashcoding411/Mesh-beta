@@ -20,7 +20,7 @@ export const BUSINESS = {
   legalEmail: "legal@joinmesh.social",
 
   website: "https://joinmesh.social",
-  lastUpdated: "21 November 2026",
+  lastUpdated: "11 December 2026",
 };
 
 export function missingFields() {

@@ -31,6 +31,15 @@
         "--test-scheduled"
       ],
       "port": 8787
+    },
+    {
+      "name": "mesh-local",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev:local"
+      ],
+      "port": 5173
     }
   ]
 }

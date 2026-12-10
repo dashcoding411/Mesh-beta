@@ -5,6 +5,7 @@ import { useCamera } from "@/lib/hooks/useCamera";
 import { meshLink, qrReader } from "@/lib/camera/qr";
 import { navigate } from "@/lib/router";
 import { shutterBuzz } from "@/lib/camera/shutter";
+import { useBackToClose } from "@/lib/hooks/useBackToClose";
 import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
 import Button from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/States";
@@ -17,6 +18,7 @@ const SCAN_MS = 180;
  */
 export default function RollScanner({ onClose }) {
   const trap = useFocusTrap();
+  useBackToClose(onClose);
   const { videoRef, status, problem, retry } = useCamera({ facing: "environment" });
   const [notice, setNotice] = useState("");
 
@@ -42,8 +44,9 @@ export default function RollScanner({ onClose }) {
         const link = meshLink(text);
         if (link) {
           shutterBuzz();
+          // In place of the scanner's own step in the history (useBackToClose).
+          navigate(link.path, { replace: true });
           onClose();
-          navigate(link.path);
           return;
         }
         if (text && text !== last) { last = text; setNotice("That QR code isn't a Mesh link. Try the one on the roll's Invite screen."); }

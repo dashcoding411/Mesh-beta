@@ -3,7 +3,7 @@
 // **bold**. Keep them true to the app: when a screen changes, change its guide.
 
 import { searchSettings } from "@/lib/settingsSearch";
-import { SHOTS_PER_PERSON } from "@/data/rolls";
+import { SHOTS_PER_PERSON } from "@/data/rollShots";
 import { BUSINESS } from "@/legal/business";
 
 export const HELP_TOPICS = [
@@ -192,7 +192,7 @@ export const GUIDES = [
       "Once it's developed, tap **Select photos** and tap the ones you want, or **Select all**. Then **Save** them to your phone, **Share** them with anyone, or **Post** up to 10. On an iPhone, tap **Save or share**, then **Save Images**.",
       "Tap **Collage** to put the photos you picked on a photo-booth strip, a grid or a spread of prints, with joinmesh.social on the bottom. It's made on your phone, and saves or shares like any photo.",
       "When making a post, you can also tap **From a roll**.",
-      "No signal where you're shooting? Keep Mesh open: your shots wait and save once there's a connection.",
+      "No signal where you're shooting? Keep going: your shots stay on your phone, and save when you're back on Mesh with signal.",
       "A roll link asking you to log in even though you're on Mesh? Links open in Safari or the app you tapped them in, not Mesh on your home screen. In Mesh, tap **Scan QR code** in Rolls and point it at the code on your friend's phone, or copy the link and tap **Paste link**.",
     ],
     go: { label: "Open Rolls", path: "/rolls" },
