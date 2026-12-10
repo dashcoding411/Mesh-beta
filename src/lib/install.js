@@ -22,7 +22,8 @@ if (typeof window !== "undefined") {
 export function isIOS() {
   if (typeof navigator === "undefined") return false;
   // iPadOS reports itself as a Mac with a touch screen.
-  return /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const ua = navigator.userAgent;
+  return /iphone|ipad|ipod/i.test(ua) || (/macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
 }
 
 /** Running from the home screen or as an installed app (the iPhone app too). */

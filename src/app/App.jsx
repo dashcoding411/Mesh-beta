@@ -17,6 +17,7 @@ import { syncPush } from "@/lib/push";
 import { useLocation, resolve, navigate, afterAuthPath } from "@/lib/router";
 import { justAgeLocked } from "@/lib/safety/ageLock";
 import { isVerifiedUser } from "@/lib/safety/verified";
+import { checkSignIn } from "@/lib/signedInAtOnce";
 import { clearSnapshots, readSnapshot, saveSnapshot } from "@/lib/snapshot";
 import { useTimeMeter } from "@/lib/timeMeter";
 
@@ -134,9 +135,12 @@ export default function App() {
           return;
         }
         noteSignedIn(u.uid);
-        // An email confirmed since the last visit: renew the sign-in token so
-        // the rules see it too (lib/auth.js).
-        syncVerifiedToken(u).catch(() => {});
+        // Mesh has opened signed in without asking whether that's still good
+        // (lib/signedInAtOnce.ts), so it asks once things have loaded: the
+        // answer makes Firestore reconnect. If an email has been confirmed
+        // since the last visit, the sign-in token is renewed so the rules
+        // see it too (lib/auth.js).
+        setTimeout(() => { checkSignIn(auth, u).then(() => syncVerifiedToken(u)).catch(() => {}); }, 4000);
         // Open straight away from this device's copy of the account, then
         // bring it up to date. Anything that can't be read keeps the copy.
         const copy = readSnapshot(`me:${u.uid}`, ACCOUNT_COPY_MS);

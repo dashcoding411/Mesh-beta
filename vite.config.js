@@ -21,7 +21,9 @@ const SALT = (process.env.MESH_SALT || "").replace(/\W/g, "");
 // What the HTML asks for ahead of the app's own script:
 // - src/boot.js, as a classic script that runs before the first paint;
 // - the welcome page's code, which a first visit opens on, and the two fonts
-//   every page uses, fetched alongside the app rather than after it.
+//   every page uses, fetched alongside the app rather than after it;
+// - and, for boot.js to fetch when someone opens a link to a roll, the names
+//   of the files Rolls is in.
 function early() {
   return {
     name: "mesh-early",
@@ -39,9 +41,19 @@ function early() {
         const boot = named(/^assets\/boot-[\w-]+\.js$/);
         const welcome = files.find((f) => f.type === "chunk" && f.name === "Welcome")?.fileName;
         const fonts = [/inter-latin-wght-normal-[\w-]+\.woff2$/, /plus-jakarta-sans-latin-wght-normal-[\w-]+\.woff2$/].map(named);
-        if (!boot || !welcome || fonts.some((f) => !f)) throw new Error("mesh-early: boot.js, the welcome page or a font is missing from the build");
+        // A page's files, except those the app has already.
+        const needs = (chunk, have = new Set()) => {
+          if (!chunk || have.has(chunk.fileName)) return have;
+          have.add(chunk.fileName);
+          chunk.imports.forEach((f) => needs(bundle[f], have));
+          return have;
+        };
+        const app = needs(files.find((f) => f.type === "chunk" && f.isEntry));
+        const rolls = [...needs(files.find((f) => f.type === "chunk" && f.name === "Rolls"))].filter((f) => !app.has(f));
+        if (!boot || !welcome || !rolls.length || fonts.some((f) => !f)) throw new Error("mesh-early: boot.js, the welcome page, Rolls or a font is missing from the build");
         return [
           { tag: "meta", attrs: { name: "mesh-built", content: BUILT }, injectTo: "head" },
+          { tag: "meta", attrs: { name: "mesh-rolls", content: rolls.map((f) => `/${f}`).join(" ") }, injectTo: "head" },
           { tag: "script", attrs: { src: `/${boot}` }, injectTo: "head" },
           { tag: "link", attrs: { rel: "modulepreload", crossorigin: true, href: `/${welcome}` }, injectTo: "head" },
           ...fonts.map((f) => ({ tag: "link", attrs: { rel: "preload", as: "font", type: "font/woff2", crossorigin: true, href: `/${f}` }, injectTo: "head" })),

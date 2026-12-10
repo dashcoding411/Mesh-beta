@@ -7,6 +7,7 @@ import { connectFirestoreEmulator, initializeFirestore } from "firebase/firestor
 import { keepToken, keptToken } from "@/lib/botCheckToken";
 import { isNativeApp } from "@/lib/native";
 import { recaptchaReady } from "@/lib/recaptcha";
+import { signedInAtOnce } from "@/lib/signedInAtOnce";
 import { within } from "@/lib/within";
 import { withoutIndexedDB } from "@/lib/withoutIndexedDB";
 
@@ -170,6 +171,7 @@ export const auth = initializeAuth(app, {
     : [browserLocalPersistence, indexedDBLocalPersistence, browserSessionPersistence],
   ...(returningFromSignIn ? { popupRedirectResolver: browserPopupRedirectResolver } : {}),
 });
+signedInAtOnce(auth);
 // Auto-detected long polling for proxies that break streaming.
 export const db = initializeFirestore(app, {
   experimentalAutoDetectLongPolling: true,

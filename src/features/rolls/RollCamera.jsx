@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Check, CameraOff, SwitchCamera, Volume2, VolumeX, X, Zap, ZapOff } from "lucide-react";
 import { useCamera } from "@/lib/hooks/useCamera";
 import { centreCrop, OUTPUT_LONG_SIDE } from "@/lib/camera/digicam";
+import { frameToJpeg, warmUpFrames } from "@/lib/camera/frame";
 import { BLACK, holdBackground, waitForLight, waitForPicture } from "@/lib/camera/flashSync";
 import { stampText, STAMP_COLOR } from "@/lib/camera/stamp";
 import SevenSeg from "./SevenSeg";
@@ -105,8 +106,11 @@ export default function RollCamera({ roll, used, onClose }) {
   useBackToClose(onClose);
   // Mesh doesn't reload itself into a new version with the camera open.
   useEffect(() => holdReload(), []);
-  // Ready to develop the first shot.
-  useEffect(() => { import("@/lib/camera/develop").then((m) => m.warmUpDeveloper()).catch(() => {}); }, []);
+  // Ready for the first shot.
+  useEffect(() => {
+    warmUpFrames();
+    import("@/lib/camera/develop").then((m) => m.warmUpDeveloper()).catch(() => {});
+  }, []);
   const left = Math.max(0, SHOTS_PER_PERSON - used);
   const mirrored = facing === "user";
   const { turn, w: screenW, h: screenH } = useTurn();
@@ -368,8 +372,8 @@ export default function RollCamera({ roll, used, onClose }) {
       if (sound) shutterClick();
       setShot((n) => n + 1);
       // It's only taken once it's safely kept, and saves by itself from there.
-      const jpeg = await new Promise((resolve) => frame.toBlob(resolve, "image/jpeg", FRAME_QUALITY));
-      if (!(await takeShot(roll, await jpeg.arrayBuffer(), { flash: fired, mirrored })) && !toldNotKept) {
+      const jpeg = await frameToJpeg(frame, FRAME_QUALITY);
+      if (!(await takeShot(roll, jpeg, { flash: fired, mirrored })) && !toldNotKept) {
         toldNotKept = true;
         toast({ tone: "info", title: "Keep Mesh open until your shots save", body: "This phone won't keep them if you close it." });
       }

@@ -16,6 +16,8 @@ const IN_APP_BROWSER = /Instagram|FBAN|FBAV|FB_IAB|Messenger|Snapchat|TikTok|mus
 /** An invite opened by someone who isn't signed in. */
 export function GuestInvite({ rollId }) {
   const toast = useToast();
+  // What they'll want next, so it opens at a tap.
+  useEffect(() => { import("@/features/auth/AuthPage").catch(() => {}); }, []);
   // Links never open in Mesh on an iPhone's home screen (M.A.T.H): they open
   // in Safari, or inside the app they were tapped in, each signed in (or not)
   // on its own. So someone already on Mesh can land here signed out.
