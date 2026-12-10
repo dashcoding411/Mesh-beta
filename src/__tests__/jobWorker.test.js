@@ -12,6 +12,7 @@ class FakeWorker {
 describe("a worker that does a job for the page", () => {
   let made;
   const start = () => { const w = new FakeWorker(); made.push(w); return w; };
+  const moment = () => vi.advanceTimersByTimeAsync(0);
   beforeEach(() => { made = []; vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
@@ -20,13 +21,16 @@ describe("a worker that does a job for the page", () => {
     expect(helper.warmUp()).toBe(true);
     const bytes = new ArrayBuffer(4);
     const first = helper.run({ n: 1 }, [bytes]);
+    const second = helper.run({ n: 2 });
+    await moment();
+    expect(made[0].jobs).toEqual([{ job: { n: 1 }, transfer: [bytes] }]); // the second waits its turn
     made[0].answer({ done: "one" });
     expect(await first).toBe("one");
-    const second = helper.run({ n: 2 });
+    await moment();
     made[0].answer({ done: "two" });
     expect(await second).toBe("two");
+    expect(made[0].jobs[1]).toEqual({ job: { n: 2 }, transfer: [] });
     expect(made).toHaveLength(1);
-    expect(made[0].jobs).toEqual([{ job: { n: 1 }, transfer: [bytes] }, { job: { n: 2 }, transfer: [] }]);
   });
 
   it("isn't asked again once it fails, stops or goes quiet", async () => {
@@ -39,9 +43,13 @@ describe("a worker that does a job for the page", () => {
       made = [];
       const helper = jobWorker(start, 3);
       const job = helper.run({});
+      const waiting = helper.run({});
       job.catch(() => {});
+      waiting.catch(() => {});
+      await moment();
       goWrong(made[0]);
       await expect(job).rejects.toThrow();
+      await expect(waiting).rejects.toThrow();
       expect(made[0].ended).toBe(true);
       expect(helper.warmUp()).toBe(false);
       await expect(helper.run({})).rejects.toThrow();

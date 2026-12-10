@@ -81,7 +81,7 @@ export default function PhotoViewer({ photos, index, onIndex, onClose, name, fil
         {index > 0 && <button type="button" onClick={() => go(-1)} aria-label="Previous photo" className="press absolute left-2 hidden h-11 w-11 items-center justify-center rounded-full bg-white/15 md:flex"><ChevronLeft size={24} aria-hidden="true" /></button>}
         {index < photos.length - 1 && <button type="button" onClick={() => go(1)} aria-label="Next photo" className="press absolute right-2 hidden h-11 w-11 items-center justify-center rounded-full bg-white/15 md:flex"><ChevronRight size={24} aria-hidden="true" /></button>}
       </div>
-      <div className="flex items-center justify-center gap-2 px-4 pb-safe pt-3">
+      <div className="flex items-center justify-center gap-2 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
         {deleting === p.id ? (
           <>
             <p className="mr-auto text-callout">Delete this photo?</p>

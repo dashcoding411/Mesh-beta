@@ -25,6 +25,10 @@ export default function Shooting({ roll, now, onChange, reload }) {
   const at = tsMillis(roll.developAt);
   const left = used === null ? null : Math.max(0, SHOTS_PER_PERSON - used);
 
+  // A roll you've just started opens on its invite: this once, not each time it's reloaded.
+  useEffect(() => {
+    if (window.location.search) window.history.replaceState(window.history.state, "", window.location.pathname);
+  }, []);
   // With notifications on, make sure this roll will tell you when it develops.
   useEffect(() => { remind("roll", roll.id).catch(() => {}); }, [roll.id]);
   // Refresh the shot total now and then while it's open and on screen.

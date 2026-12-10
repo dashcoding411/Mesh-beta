@@ -31,7 +31,7 @@ const developer = jobWorker<{ frame: ArrayBuffer; look: Look }, Made>(() => {
 /** Gets the worker ready, ahead of the first photo. */
 export const warmUpDeveloper = developer.warmUp;
 
-/** Develops a JPEG of what the camera saw. One at a time. */
+/** Develops a JPEG of what the camera saw. */
 export async function develop(frame: ArrayBuffer, look: Look): Promise<Made> {
   if (developer.warmUp()) {
     try {

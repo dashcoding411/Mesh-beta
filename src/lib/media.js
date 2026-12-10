@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { addDoc, collection, doc, getDoc, serverTimestamp, writeBatch } from "firebase/firestore";
 import { db, auth } from "@/firebase";
+import { encode } from "@/lib/encode";
 
 export const INLINE_PREFIX = "mesh-media:";
 const MAX_DATA_CHARS = 900_000; // base64 chars; also enforced by the rules
@@ -78,8 +79,6 @@ export async function compressImage(file, { maxSide = 1440, budget = MAX_DATA_CH
   throw new Error("That image is too detailed to post without Cloud Storage. Try a smaller one.");
 }
 
-const toBlob = (canvas, type, q) => new Promise((resolve) => canvas.toBlob(resolve, type, q));
-
 /**
  * A photo ready for the Cloudflare media Worker: up to `maxSide` px, WebP
  * (or JPEG where the browser can't make WebP) at high quality, under
@@ -92,9 +91,9 @@ export async function preparePhoto(file, { maxSide = 2048, maxBytes = 5 * 1024 *
   for (let attempt = 0; attempt < 3; attempt++) {
     const canvas = scaledCanvas(img, side);
     for (const q of [0.9, 0.82]) {
-      let blob = await toBlob(canvas, "image/webp", q);
-      if (blob?.type !== "image/webp") blob = await toBlob(canvas, "image/jpeg", q);
-      if (blob && blob.size <= maxBytes) return { blob, width: canvas.width, height: canvas.height };
+      let blob = await encode(canvas, "image/webp", q);
+      if (blob.type !== "image/webp") blob = await encode(canvas, "image/jpeg", q);
+      if (blob.size <= maxBytes) return { blob, width: canvas.width, height: canvas.height };
     }
     side = Math.round(side * 0.8);
   }

@@ -9,11 +9,13 @@ type Answer<Done> = { done: Done } | { problem: string };
 
 /**
  * On the page: `start` makes the worker (or throws, if this browser isn't up
- * to it), which then has `patience` seconds for each job. One job at a time.
+ * to it), which then has `patience` seconds for each job. It does them one
+ * at a time.
  */
 export function jobWorker<Job, Done>(start: () => Worker, patience: number) {
   let worker: Worker | null = null;
   let broken = false;
+  let queue: Promise<unknown> = Promise.resolve();
 
   function giveUp() {
     worker?.terminate();
@@ -36,6 +38,12 @@ export function jobWorker<Job, Done>(start: () => Worker, patience: number) {
 
   /** Has a job done, handing over (rather than copying) what's in `transfer`. */
   function run(job: Job, transfer: Transferable[] = []): Promise<Done> {
+    const turn = queue.then(() => runNow(job, transfer));
+    queue = turn.catch(() => {});
+    return turn;
+  }
+
+  function runNow(job: Job, transfer: Transferable[]): Promise<Done> {
     if (!warmUp()) return Promise.reject(new Error("There's no worker for that here."));
     const w = worker!;
     return new Promise((resolve, reject) => {

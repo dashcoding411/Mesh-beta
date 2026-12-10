@@ -80,14 +80,21 @@ function RollsHome() {
   const [error, setError] = useState(false);
   const [creating, setCreating] = useState(() => new URLSearchParams(window.location.search).get("new") === "1");
 
+  const [now, setNow] = useState(() => Date.now());
   const load = useCallback(async () => {
     if (guest) return;
     try { setRolls(await refreshMyRolls()); setError(false); } catch { setError(true); }
   }, [guest]);
-  useEffect(() => { (async () => { await load(); })(); }, [load]);
+  useEffect(() => {
+    (async () => { await load(); })();
+    const t = setInterval(() => setNow(Date.now()), 30000);
+    // Coming back to Mesh, see how they are now.
+    const onShow = () => { if (document.visibilityState === "visible") { setNow(Date.now()); load(); } };
+    document.addEventListener("visibilitychange", onShow);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", onShow); };
+  }, [load]);
 
   const start = () => { if (!needsAccount("start a roll")) setCreating(true); };
-  const [now] = useState(() => Date.now());
   const live = (rolls || []).filter((r) => !isDeveloped(r, now));
   const done = (rolls || []).filter((r) => isDeveloped(r, now));
 

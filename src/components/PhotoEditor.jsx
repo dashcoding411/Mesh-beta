@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Type, SlidersHorizontal, Sticker, Trash2, RotateCw, Check } from "lucide-react";
+import { encode } from "@/lib/encode";
 import { gifsEnabled } from "@/lib/gifs";
 import Button from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/States";
@@ -10,6 +11,8 @@ const COLORS = [["#ffffff", "White"], ["#09090b", "Black"], ["#a78bfa", "Purple"
   ["#facc15", "Yellow"], ["#34d399", "Green"], ["#38bdf8", "Blue"], ["#f87171", "Red"]];
 const FONT = '800 {px}px "Plus Jakarta Sans Variable", "Inter Variable", system-ui, sans-serif';
 const MAX_SIDE = 2160;
+
+const photoFile = (blob) => new File([blob], `mesh-${Date.now()}.jpg`, { type: "image/jpeg" });
 
 function loadImage(src, cors = false) {
   return new Promise((resolve, reject) => {
@@ -209,9 +212,8 @@ export default function PhotoEditor({ file, actions, onBack, onDone, backLabel =
           ctx.drawImage(g, l.x * W - w / 2, l.y * H - (w * l.ratio) / 2, w, w * l.ratio);
         }
       }
-      const blob = await new Promise((res) => c.toBlob(res, "image/jpeg", 0.92));
-      if (!blob) throw new Error("export");
-      onDone(actionId, new File([blob], `mesh-${Date.now()}.jpg`, { type: "image/jpeg" }));
+      const blob = await encode(c, "image/jpeg", 0.92);
+      onDone(actionId, photoFile(blob));
     } catch {
       setError("Couldn't finish the photo. Try again, or remove the sticker.");
       setBusy("");

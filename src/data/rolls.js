@@ -169,13 +169,30 @@ export async function developRollNow(roll) {
   pushRollDeveloped(roll.id);
 }
 
+/**
+ * Reads a roll's photos, perhaps the moment it develops, when Firestore can
+ * go on refusing them: to a connection made before then, or because this
+ * phone's clock is a little ahead. So it asks again on a new connection, at
+ * once and then a few seconds later.
+ */
+async function readPhotos(q) {
+  const read = () => within(30_000, getDocsFromServer(q));
+  for (const pause of [0, 3000]) {
+    try { return await read(); } catch (err) { if (err?.code !== "permission-denied") throw err; }
+    await new Promise((resolve) => setTimeout(resolve, pause));
+    await disableNetwork(db);
+    await enableNetwork(db);
+  }
+  return read();
+}
+
 /** Owner only: the photos (theirs and everyone's), then the roll. */
 export async function deleteRoll(roll) {
   // Nobody can read a roll's photos until it develops, its owner included.
   // So one deleted while it's still shooting develops first: otherwise
   // everyone's photos would be left behind with no roll to find them by.
   if (!isDeveloped(roll)) await soon(updateDoc(rollRef(roll.id), { developAt: serverTimestamp() }));
-  const photos = (await soon(getDocsFromServer(query(collection(db, "rolls", roll.id, "photos"), limit(2000))))).docs;
+  const photos = (await readPhotos(query(collection(db, "rolls", roll.id, "photos"), limit(2000)))).docs;
   const counts = (await soon(getDocsFromServer(query(collection(db, "rolls", roll.id, "shots"), limit(100))))).docs;
   // All at once: a full roll one after another would take minutes.
   await within(120_000, Promise.all([...photos, ...counts].map((d) => deleteDoc(d.ref))));
@@ -218,21 +235,7 @@ export const shotAt = (photo) => tsMillis(photo.takenAt || photo.createdAt);
 /** Every photo, in the order they were taken. Only after it develops (the rules). */
 export async function fetchRollPhotos(rollId) {
   const q = query(collection(db, "rolls", rollId, "photos"), orderBy("createdAt", "asc"), limit(MAX_MEMBERS * SHOTS_PER_PERSON));
-  const read = () => within(30_000, getDocsFromServer(q));
-  let snap;
-  try {
-    snap = await read();
-  } catch (err) {
-    if (err?.code !== "permission-denied") throw err;
-    // Asked a moment too soon (this phone's clock is a little ahead of
-    // Firestore's). A connection that's been refused stays refused, so ask
-    // again on a new one.
-    await new Promise((resolve) => setTimeout(resolve, 4000));
-    await disableNetwork(db);
-    await enableNetwork(db);
-    snap = await read();
-  }
-  return snapToList(snap).sort((a, b) => shotAt(a) - shotAt(b));
+  return snapToList(await readPhotos(q)).sort((a, b) => shotAt(a) - shotAt(b));
 }
 
 /** The photo's author, or the roll's owner. The image goes when its author removes it. */

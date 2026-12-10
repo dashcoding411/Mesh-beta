@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Minus, Plus, Crosshair } from "lucide-react";
+import { encode } from "@/lib/encode";
 import Dialog from "./Dialog";
 import Button from "./Button";
 
@@ -119,7 +120,7 @@ export default function PhotoCropper({
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.imageSmoothingQuality = "high";
       ctx.drawImage(img, -left / scale, -top / scale, frame.w / scale, frame.h / scale, 0, 0, canvas.width, canvas.height);
-      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+      const blob = await encode(canvas, "image/jpeg", 0.9);
       await onDone(new File([blob], "photo.jpg", { type: "image/jpeg" }));
     } finally {
       setBusy(false);

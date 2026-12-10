@@ -102,9 +102,12 @@ export function Invite({ roll, developed, joining, onChange, reload }) {
           {developed ? " developed" : ` develops ${developLabel(tsMillis(roll.developAt))}`}
         </p>
         {closed ? (
-          <p className="mx-auto mt-6 flex max-w-sm items-start gap-2 rounded-card border border-line bg-surface p-4 text-left text-callout text-fg-muted">
-            <Lock size={16} className="mt-0.5 shrink-0" aria-hidden="true" /> {closed}
-          </p>
+          <>
+            <p className="mx-auto mt-6 flex max-w-sm items-start gap-2 rounded-card border border-line bg-surface p-4 text-left text-callout text-fg-muted">
+              <Lock size={16} className="mt-0.5 shrink-0" aria-hidden="true" /> {closed}
+            </p>
+            {!developed && <Button className="mt-4" onClick={reload}>Try again</Button>}
+          </>
         ) : (
           <>
             <Button variant="primary" size="lg" className="mt-6" loading={busy} onClick={() => { setBusy(true); join(); }}>Join and get {SHOTS_PER_PERSON} shots</Button>

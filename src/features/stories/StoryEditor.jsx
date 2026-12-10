@@ -8,6 +8,7 @@ import {
   CAPTION_SIZE, FRAME_H, FRAME_W, MAX_GIFS, PHOTO_SECONDS, STORY_FILTERS, TEXT_STYLES,
   applyFilter, colorAt, drawLayer, drawOverlay, drawPhoto, fontFor, fontsReady, vignetteCss,
 } from "@/lib/storyCanvas";
+import { encode } from "@/lib/encode";
 import { checkContent } from "@/lib/safety/moderation";
 import { motionReduced } from "@/lib/appearance";
 import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
@@ -360,7 +361,7 @@ export default function StoryEditor({ file, onBack, backLabel = "Back", onPost, 
     }
     return c;
   };
-  const toFile = (canvas) => new Promise((res, rej) => canvas.toBlob((b) => (b ? res(new File([b], `mesh-story-${Date.now()}.jpg`, { type: "image/jpeg" })) : rej(new Error("export"))), "image/jpeg", 0.9));
+  const toFile = async (canvas) => new File([await encode(canvas, "image/jpeg", 0.9)], `mesh-story-${Date.now()}.jpg`, { type: "image/jpeg" });
 
   const words = layers.filter((l) => l.type === "text").map((l) => l.text).join("\n");
   const finish = async (action) => {

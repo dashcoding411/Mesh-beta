@@ -1,6 +1,7 @@
 // How a photo post is framed: the shape every photo in it is cut to, where
 // each sits inside that frame, and its filter, baked into the file before
 // upload so the post looks exactly as it did in the composer.
+import { encode } from "@/lib/encode";
 import { applyFilter } from "@/lib/storyCanvas";
 
 export const SHAPES = [
@@ -63,7 +64,7 @@ export async function bakePhoto(entry, ratio) {
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(img, crop.x, crop.y, crop.w, crop.h, 0, 0, canvas.width, canvas.height);
   if (entry.filter && entry.filter !== "none") applyFilter(ctx, canvas.width, canvas.height, entry.filter);
-  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.95));
+  const blob = await encode(canvas, "image/jpeg", 0.95).catch(() => null);
   canvas.width = 0;
   canvas.height = 0;
   if (!blob) return entry.file;

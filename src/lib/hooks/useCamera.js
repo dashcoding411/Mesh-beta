@@ -57,10 +57,10 @@ export function useCamera({ facing, audio = false, size = null, active = true })
           el.srcObject = stream;
           await Promise.race([el.play().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 2000))]);
         }
-        const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
         if (!alive) return;
-        setCameras(devices.filter((d) => d.kind === "videoinput").length);
         setResult({ key, status: "live", problem: "", hasAudio: stream.getAudioTracks().length > 0 });
+        const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+        if (alive) setCameras(devices.filter((d) => d.kind === "videoinput").length);
       })
       .catch((err) => {
         if (!alive) return;

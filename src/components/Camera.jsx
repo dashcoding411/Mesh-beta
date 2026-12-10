@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { ArrowLeft, CameraOff, Images, QrCode, SwitchCamera, X } from "lucide-react";
 import { useCamera } from "@/lib/hooks/useCamera";
 import { motionReduced } from "@/lib/appearance";
+import { encode, warmUpEncoder } from "@/lib/encode";
 import { formatDuration } from "@/lib/format";
 import Button from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/States";
@@ -55,6 +56,7 @@ export default function Camera({ onClose, onDone, onLibrary, onCapture, actions,
   const shutterRef = useRef(null);
   const mirrored = facing === "user";
   const trap = useFocusTrap();
+  useEffect(() => { warmUpEncoder(); }, []); // ready for the first photo
 
   // The stream runs while the viewfinder shows, and stops for the preview.
   const { videoRef, streamRef, status, problem, cameras, hasAudio, retry, stop, frameReady } = useCamera({
@@ -123,14 +125,14 @@ export default function Camera({ onClose, onDone, onLibrary, onCapture, actions,
     if (mirrored) { ctx.translate(canvas.width, 0); ctx.scale(-1, 1); }
     ctx.drawImage(el, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, canvas.width, canvas.height);
     if (!motionReduced()) { setFlash(true); setTimeout(() => setFlash(false), 180); }
-    canvas.toBlob((blob) => {
+    encode(canvas, "image/jpeg", 0.92).catch(() => null).then((blob) => {
       // Emptied straight away: Safari frees canvas memory slowly (see lib/camera/digicam.js).
       canvas.width = canvas.height = 0;
       if (!blob) { setNotice("That photo couldn't be saved. Try again."); return; }
       const file = new File([blob], `mesh-${Date.now()}.jpg`, { type: "image/jpeg" });
       if (onCapture) { stop(); onCapture(file); return; }
       setShot({ file, url: URL.createObjectURL(file), kind: "image" });
-    }, "image/jpeg", 0.92);
+    });
   };
 
   const startRecording = () => {

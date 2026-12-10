@@ -254,10 +254,18 @@ export default function Composer({ onClose, onPosted, groupId, group, membership
   const openCamera = cameraSupported() || phone()
     ? () => (phone() ? nativeCamera.current?.click() : setCamera(true))
     : null;
-  // Revoke preview object URLs on unmount.
+  // Revoke preview object URLs once it's closed. (A moment later, as in
+  // development React runs effects twice.)
   const photosRef = useRef(photos);
   useEffect(() => { photosRef.current = photos; });
-  useEffect(() => () => photosRef.current.forEach((p) => URL.revokeObjectURL(p.url)), []);
+  const closed = useRef(false);
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
+      setTimeout(() => { if (closed.current) photosRef.current.forEach((p) => URL.revokeObjectURL(p.url)); });
+    };
+  }, []);
   const clearPhotos = () => { photos.forEach((p) => URL.revokeObjectURL(p.url)); setPhotos([]); setActivePhoto(0); };
 
   // A Flick's length and shape, and a first cover a second in (past any fade

@@ -52,11 +52,13 @@ export default function RollPage({ rollId }) {
     };
   }, [guest, load]);
   useEffect(() => { if (roll) rememberRoll(roll); }, [roll]);
-  // Tick, so a roll developing while you're looking at it opens up.
+  const developed = isDeveloped(roll, now);
+  // Tick until it's developed, so it opens up if it does while you're looking at it.
   useEffect(() => {
+    if (developed) return undefined;
     const t = setInterval(() => setNow((n) => Math.max(n, Date.now())), 15000);
     return () => clearInterval(t);
-  }, []);
+  }, [developed]);
 
   if (guest) return <GuestInvite rollId={rollId} />;
   if (roll === undefined) {
@@ -76,7 +78,6 @@ export default function RollPage({ rollId }) {
       </RollFrame>
     );
   }
-  const developed = isDeveloped(roll, now);
   if (!isMember(roll)) return <Invite roll={roll} developed={developed} joining={joining} onChange={setRoll} reload={load} />;
   return developed
     ? <Developed roll={roll} onChange={setRoll} />

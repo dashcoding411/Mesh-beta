@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Download, Share2 } from "lucide-react";
 import { COLLAGE_STYLES, collageFonts, collageMax, drawCollage } from "./collageLayout";
 import { downloadFile, shareFiles, slug } from "./rollExport";
 import { rollExportWays } from "./rollWays";
 import { shotAt, tsMillis } from "@/data";
+import { encode } from "@/lib/encode";
 import Button from "@/components/ui/Button";
 import Dialog from "@/components/ui/Dialog";
 import Segmented from "@/components/ui/Segmented";
@@ -74,14 +75,16 @@ export default function Collage({ roll, photos, fileFor, onClose }) {
     try { localStorage.setItem(TONE_KEY, t); } catch { /* storage blocked */ }
   };
 
-  // The most any style takes, in the order picked.
-  const picked = useMemo(() => photos.slice(0, 9), [photos]);
+  // The most any style takes, in the order picked when it was opened.
+  const [picked] = useState(() => photos.slice(0, 9));
+  const fetchFile = useRef(fileFor);
+  useEffect(() => { fetchFile.current = fileFor; });
   // The date on the border: when the first of them was shot (or, failing
   // that, when the roll developed).
-  const date = useMemo(() => {
+  const [date] = useState(() => {
     const times = picked.map(shotAt).filter(Boolean);
     return new Date(times.length ? Math.min(...times) : tsMillis(roll.developAt));
-  }, [picked, roll.developAt]);
+  });
 
   // Fetch and shrink the photos, one at a time, saying how far it's got.
   useEffect(() => {
@@ -94,7 +97,7 @@ export default function Collage({ roll, photos, fileFor, onClose }) {
         for (const [i, p] of picked.entries()) {
           if (!live) return;
           setLoading(`Getting photos: ${i + 1} of ${picked.length}`);
-          got.push(await smaller(await fileFor(p.id), side));
+          got.push(await smaller(await fetchFile.current(p.id), side));
         }
         if (live) { setSources(got); setLoading(""); }
       } catch {
@@ -105,7 +108,7 @@ export default function Collage({ roll, photos, fileFor, onClose }) {
       live = false;
       got.forEach((s) => { s.source.width = s.source.height = 0; });
     };
-  }, [picked, fileFor, attempt]);
+  }, [picked, attempt]);
 
   // Draw it whenever the style or paper changes. It's made ready before
   // anything's tapped, so saving or sharing is instant (a share sheet only
@@ -119,8 +122,7 @@ export default function Collage({ roll, photos, fileFor, onClose }) {
       if (!live) return;
       const canvas = drawCollage({ style, tone, photos: sources, title: roll.title, date });
       try {
-        const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
-        if (!blob) throw new Error("The collage couldn't be saved as a picture.");
+        const blob = await encode(canvas, "image/jpeg", 0.92);
         if (!live) return;
         const file = new File([blob], `${slug(roll.title)}-${style}.jpg`, { type: "image/jpeg" });
         const url = URL.createObjectURL(file);

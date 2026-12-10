@@ -3,9 +3,9 @@ import { createPortal } from "react-dom";
 import { Check, CameraOff, SwitchCamera, Volume2, VolumeX, X, Zap, ZapOff } from "lucide-react";
 import { useCamera } from "@/lib/hooks/useCamera";
 import { centreCrop, OUTPUT_LONG_SIDE } from "@/lib/camera/digicam";
-import { frameToJpeg, warmUpFrames } from "@/lib/camera/frame";
 import { BLACK, holdBackground, waitForLight, waitForPicture } from "@/lib/camera/flashSync";
 import { stampText, STAMP_COLOR } from "@/lib/camera/stamp";
+import { encode, warmUpEncoder } from "@/lib/encode";
 import SevenSeg from "./SevenSeg";
 import { SHOTS_PER_PERSON, developLabel, takeShot, tsMillis } from "@/data";
 import { holdReload } from "@/app/reload";
@@ -108,7 +108,7 @@ export default function RollCamera({ roll, used, onClose }) {
   useEffect(() => holdReload(), []);
   // Ready for the first shot.
   useEffect(() => {
-    warmUpFrames();
+    warmUpEncoder();
     import("@/lib/camera/develop").then((m) => m.warmUpDeveloper()).catch(() => {});
   }, []);
   const left = Math.max(0, SHOTS_PER_PERSON - used);
@@ -372,8 +372,8 @@ export default function RollCamera({ roll, used, onClose }) {
       if (sound) shutterClick();
       setShot((n) => n + 1);
       // It's only taken once it's safely kept, and saves by itself from there.
-      const jpeg = await frameToJpeg(frame, FRAME_QUALITY);
-      if (!(await takeShot(roll, jpeg, { flash: fired, mirrored })) && !toldNotKept) {
+      const jpeg = await encode(frame, "image/jpeg", FRAME_QUALITY);
+      if (!(await takeShot(roll, await jpeg.arrayBuffer(), { flash: fired, mirrored })) && !toldNotKept) {
         toldNotKept = true;
         toast({ tone: "info", title: "Keep Mesh open until your shots save", body: "This phone won't keep them if you close it." });
       }
