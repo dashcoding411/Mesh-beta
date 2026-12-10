@@ -2,8 +2,8 @@
 //
 // There isn't always one to be had: the browser may be too old for the job,
 // its script may not arrive, or it may stop answering. Then the job fails,
-// the worker isn't asked again, and whoever wanted it done does it on the
-// page instead.
+// and whoever wanted it done does it on the page instead. A worker that has
+// failed isn't asked again for a while, longer each time.
 
 type Answer<Done> = { done: Done } | { problem: string };
 
@@ -14,23 +14,25 @@ type Answer<Done> = { done: Done } | { problem: string };
  */
 export function jobWorker<Job, Done>(start: () => Worker, patience: number) {
   let worker: Worker | null = null;
-  let broken = false;
+  let rest = 30_000; // for how long to leave it, if it fails
+  let backAt = 0;
   let queue: Promise<unknown> = Promise.resolve();
 
   function giveUp() {
     worker?.terminate();
     worker = null;
-    broken = true;
+    backAt = Date.now() + rest;
+    rest *= 4;
   }
 
   /** Starts it ahead of its first job. Returns whether there is one. */
   function warmUp(): boolean {
-    if (!worker && !broken) {
+    if (!worker && Date.now() >= backAt) {
       try {
         worker = start();
         worker.onerror = giveUp; // its script couldn't be fetched, most likely
       } catch {
-        broken = true;
+        backAt = Infinity;
       }
     }
     return !!worker;

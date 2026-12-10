@@ -1,7 +1,8 @@
 // Where the image check draws its lines, from the classifier's scores
 // (Drawing, Hentai, Neutral, Porn, Sexy). No images involved.
 import { describe, expect, it } from "vitest";
-import { isAnswer, verdictOf, uploadProblem, UnsafeImageError, UNSAFE_PHOTO } from "@/lib/safety/imageCheck.js";
+import { isAnswer } from "@/lib/safety/classifier.js";
+import { verdictOf, uploadProblem, UnsafeImageError, UNSAFE_PHOTO } from "@/lib/safety/imageCheck.js";
 
 const scores = (o) => ["Drawing", "Hentai", "Neutral", "Porn", "Sexy"].map((className) => ({ className, probability: o[className] || 0 }));
 

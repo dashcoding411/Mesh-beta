@@ -1,11 +1,14 @@
 // Automatic image moderation. Nudity, pornography and sexually suggestive
 // images aren't allowed anywhere on Mesh. There's no server to scan uploads
-// (Spark plan), so images are checked on the device before they upload, with
-// NSFWJS (MobileNetV2), loaded only once someone picks an image. Admins can
-// also sweep recent posts for anything that got past it (Moderation).
+// (Spark plan), so images are checked on the device before they upload, by
+// a classifier (classifier.js) loaded only once someone picks an image. It
+// runs in a worker, where it can't make the page stutter, or on the page if
+// the worker can't. Admins can also sweep recent posts for anything that got
+// past it (Moderation).
 // AI-generated pictures and videos are turned away here too (lib/safety/aiMarkers).
-import { within } from "@/lib/within";
+import { jobWorker } from "@/lib/jobWorker";
 import { aiMarker } from "./aiMarkers";
+import { ask, LOOK_SIDE, openClassifier } from "./classifier";
 
 export const UNSAFE_PHOTO = "This photo can't be posted. Mesh doesn't allow nudity or sexual images.";
 export const UNSAFE_VIDEO = "This video can't be posted. Mesh doesn't allow nudity or sexual content.";
@@ -36,26 +39,24 @@ export function verdictOf(predictions) {
   return "ok";
 }
 
-let modelOnce = null;
+// Its first answer waits for the classifier to download, so it's given a while.
+const PATIENCE = 90;
+const checker = jobWorker(() => {
+  if (!("convertToBlob" in OffscreenCanvas.prototype)) throw new Error("no off-screen canvas");
+  return new Worker(new URL("./imageCheckWorker.js", import.meta.url), { type: "module" });
+}, PATIENCE);
+
+let hereOnce = null;
 let onCpu = false;
-function model() {
-  modelOnce ||= (async () => {
-    const [tf, { load }, { MobileNetV2MidModel }] = await Promise.all([
-      import("@tensorflow/tfjs"),
-      import("nsfwjs/core"),
-      import("nsfwjs/models/mobilenet_v2_mid"),
-    ]);
-    tf.enableProdMode();
-    if (onCpu) await tf.setBackend("cpu");
-    return load("MobileNetV2Mid", { modelDefinitions: [MobileNetV2MidModel] });
-  })();
-  modelOnce.catch(() => { modelOnce = null; });
-  return modelOnce;
+function here() {
+  hereOnce ||= openClassifier(onCpu ? "cpu" : "");
+  hereOnce.catch(() => { hereOnce = null; });
+  return hereOnce;
 }
 
-/** Start loading the model ahead of a check (e.g. when a picker opens). */
+/** Start loading the classifier ahead of a check (e.g. when a picker opens). */
 export function warmUp() {
-  model().catch(() => {});
+  (checker.warmUp() ? checker.run({}) : here()).catch(() => {});
 }
 
 function loadImage(src) {
@@ -74,9 +75,6 @@ export function explicitScore(predictions) {
     (className === "Porn" || className === "Hentai" ? sum + probability : sum), 0);
 }
 
-// The classifier looks at 224 px, so a big photo is shrunk first: quicker,
-// and it keeps a 12-megapixel picture out of the graphics chip's memory.
-const LOOK_SIDE = 448;
 function shrink(el) {
   const w = el.naturalWidth || el.width;
   const h = el.naturalHeight || el.height;
@@ -91,35 +89,49 @@ function shrink(el) {
   return canvas;
 }
 
-/** Whether these are a real answer: probabilities, which add up to one. */
-export function isAnswer(predictions) {
-  const sum = (predictions || []).reduce((n, { probability }) => n + probability, 0);
-  return Math.abs(sum - 1) < 0.05;
+// Something to draw: an element or canvas, small enough to look at.
+async function drawable(source) {
+  if (!(source instanceof Blob)) return shrink(typeof source === "string" ? await loadImage(source) : source);
+  const url = URL.createObjectURL(source);
+  try { return shrink(await loadImage(url)); } finally { URL.revokeObjectURL(url); }
 }
 
-const ANSWER_TIME = 20_000;
+async function classifyInWorker(source) {
+  const picture = source instanceof Blob ? source : await createImageBitmap(await drawable(source));
+  return checker.run({ picture }, picture instanceof Blob ? [] : [picture]);
+}
 
-/** Class probabilities for an image element, canvas or URL (object, data or same-origin). */
-export async function classify(source) {
-  const el = shrink(typeof source === "string" ? await loadImage(source) : source);
+async function classifyHere(source) {
+  const el = await drawable(source);
   for (let again = true; ; again = false) {
-    const net = await model();
+    const classifier = await here();
     try {
-      const predictions = await within(ANSWER_TIME, net.classify(el));
-      if (!isAnswer(predictions)) throw new Error("The image check gave no answer.");
-      return predictions;
+      return await ask(classifier, el);
     } catch (err) {
       // A phone can take the graphics chip away from a page that's been left
       // and come back to. It then never answers, or answers with nothing,
       // which mustn't pass for a safe photo: start again without it.
-      modelOnce = null;
+      hereOnce = null;
       onCpu = true;
       if (!again) throw err;
     }
   }
 }
 
-/** Verdict for an image element, canvas or URL. */
+/** Class probabilities for a picture: an element, a canvas, a file, or a URL (object, data or same-origin). */
+export async function classify(source) {
+  if (checker.warmUp()) {
+    try {
+      const predictions = await classifyInWorker(source);
+      if (predictions) return predictions;
+    } catch (err) {
+      console.warn("Checking the picture on the page instead.", err);
+    }
+  }
+  return classifyHere(source);
+}
+
+/** Verdict for a picture (see classify). */
 export async function checkImage(source) {
   return verdictOf(await classify(source));
 }
@@ -156,15 +168,10 @@ async function checkVideo(file) {
 
 const checked = new WeakMap(); // File -> Promise<verdict>
 
-async function checkPicture(file) {
-  const url = URL.createObjectURL(file);
-  try { return await checkImage(url); } finally { URL.revokeObjectURL(url); }
-}
-
 /** Verdict for a picked file (image or video), checked once per file. */
 export function checkFile(file) {
   if (!checked.has(file)) {
-    const run = file.type.startsWith("video/") ? checkVideo(file) : checkPicture(file);
+    const run = file.type.startsWith("video/") ? checkVideo(file) : checkImage(file);
     run.catch(() => checked.delete(file));
     checked.set(file, run);
   }

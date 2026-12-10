@@ -122,7 +122,7 @@ export function RollPhotoPicker({ room = MAX_SLIDES, onClose, onPick }) {
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-callout font-semibold">{r.title}</span>
                   <span className="block text-caption text-fg-subtle">
-                    {r.photoCount} {r.photoCount === 1 ? "photo" : "photos"} · developed {new Date(tsMillis(r.developAt)).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
+                    {r.photoCount} {r.photoCount === 1 ? "shot" : "shots"} · developed {new Date(tsMillis(r.developAt)).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
                   </span>
                 </span>
                 <ChevronRight size={18} className="text-fg-subtle" aria-hidden="true" />

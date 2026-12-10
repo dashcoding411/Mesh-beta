@@ -74,7 +74,13 @@ export default defineConfig({
       { find: /^re2js$/, replacement: fileURLToPath(new URL("./src/lib/re2jsStub.js", import.meta.url)) },
     ],
   },
-  ...(SALT && { worker: { rollupOptions: { output: { entryFileNames: `assets/[name]-[hash]${SALT}.js` } } } }),
+  worker: {
+    // So a worker can fetch parts of itself as it needs them (the image check does).
+    format: "es",
+    ...(SALT && {
+      rollupOptions: { output: { entryFileNames: `assets/[name]-[hash]${SALT}.js`, chunkFileNames: `assets/[name]-[hash]${SALT}.js` } },
+    }),
+  },
   build: {
     // The Firebase chunk (~430 kB) can't be split safely; see manualChunks. The
     // image checker's TensorFlow chunk (~1.1 MB) is over this on purpose: it

@@ -33,7 +33,7 @@ describe("a worker that does a job for the page", () => {
     expect(made).toHaveLength(1);
   });
 
-  it("isn't asked again once it fails, stops or goes quiet", async () => {
+  it("is left a while once it fails, stops or goes quiet", async () => {
     const ways = [
       (w) => w.answer({ problem: "no canvas" }),
       (w) => w.onerror(),
@@ -54,6 +54,11 @@ describe("a worker that does a job for the page", () => {
       expect(helper.warmUp()).toBe(false);
       await expect(helper.run({})).rejects.toThrow();
       expect(made).toHaveLength(1);
+      vi.advanceTimersByTime(30_000);
+      const later = helper.run({});
+      await moment();
+      made[1].answer({ done: "better" });
+      expect(await later).toBe("better");
     }
   });
 
