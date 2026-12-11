@@ -132,10 +132,17 @@ Composite indexes are declared in `firestore.indexes.json`.
   people).
 - **Feed state** is kept per feed for the session so returning restores the
   scroll position without refetching.
-- **Updates.** `UpdateBanner` compares the deployed entry chunk with the
-  running one and offers a reload. A page whose code has gone from the server
-  (a deploy while the tab was open) reloads into the new build by itself, at
-  most once a minute so a file that's really missing can't loop.
+- **Updates** (`app/reload.ts`). `UpdateBanner` compares the deployed entry
+  chunk with the running one and offers a reload. When some code doesn't
+  arrive and there's a new build (a deploy while the tab was open), the page
+  reloads into it by itself, at most once a minute so a file that's really
+  missing can't loop; if it was only the connection, it doesn't. Nor does it
+  while something holds it (`holdReload`: the roll camera, say).
+- **Heavy work runs in workers** (`lib/jobWorker.ts`), so the page never
+  freezes: developing roll shots (`lib/camera/developWorker.js`), the image
+  check (`lib/safety/imageCheckWorker.js`) and, except on iPhones, which have
+  no need of it, making JPEGs (`lib/encodeWorker.js`). Where there's no
+  worker to be had, or it fails, the same job is done on the page.
 - **Builds are repeatable.** The same code builds to the same file names
   every time: the build time shown under Settings is written into the HTML
   (`<meta name="mesh-built">`, read by `lib/built.js`), not into the scripts.
@@ -262,6 +269,19 @@ passed only to the sign-in calls, as a subclass so lib/auth.js can start it
 when the sign-in page opens (`finishRedirect`); a tap then opens Google's
 popup at once, which Safari needs. A blocked popup falls back to a redirect,
 which the sign-in page finishes when it loads again.
+
+Mesh opens signed in from what's on the device and checks with Google just
+after (`lib/signedInAtOnce.ts`), instead of waiting on the network before
+showing anything; the rules still check every request. Firebase is given no
+IndexedDB (`lib/withoutIndexedDB.ts`): on an iPhone it can stop answering
+once a page has been left and come back to, and Firebase waits for it before
+sending anything, which froze the whole of Mesh.
+
+Another app's own browser (Instagram's, Messenger's: `inAppBrowser` in
+`lib/install.js`) keeps its own sign-in, and Google refuses to sign anyone in
+there. So the sign-in page offers email and a Copy link button in place of
+Google's, and the roll camera says to open the link in Safari or Chrome if
+the camera won't open.
 
 On joinmesh.social, sign-in runs through the site itself (`SITE_AUTH` in
 firebase.js; Firebase Hosting serves /__/auth/handler), not
@@ -617,14 +637,20 @@ readers, and the rules run the hate filter over them; the editor runs
   from their data URL, never fetched: the Content-Security-Policy stops
   scripts fetching `data:` and `blob:` addresses. A fetch that doesn't answer
   OK fails, rather than saving an error page as a photo.
-- **Shots wait for signal** (`lib/shotQueue.js`). Shots save one at a time in
-  the background. One that fails for want of a connection (the upload, or the
-  image check's own download) is tried again, six times over about two
-  minutes, and while the device is offline each wait lasts until it's back
-  (up to ten minutes); only then is the shot handed back. A refusal (the roll
-  developed, the 27 are used, the photo isn't allowed) fails at once. The
-  queue lives in memory, so Mesh has to stay open; the roll's page says when
-  shots are waiting.
+- **Shots can't be lost** (`lib/shots`, `data/rollShots.js`). The camera only
+  says TAKEN once the frame is kept on the phone (`vault.ts`): in IndexedDB,
+  or if that doesn't answer (see Sign-in) the browser's file cache, or
+  failing both, memory, which it says to keep Mesh open for. A slow place
+  isn't waited for: after 0.4 seconds the next is asked too. Then `saver.ts`
+  takes it from there in the background: developed, checked, uploaded and
+  added to the roll, noting each stage, so closing Mesh at any point only
+  pauses it until Mesh is next open. Whatever fails is tried again for as
+  long as it takes (up to a month); a shot is only let go when it can never
+  be saved (the roll's gone, you're not in it, your 27 are used, it developed
+  over a week ago, or the photo isn't allowed), and then Mesh says why. Its
+  id is chosen as it's taken and its file is named by its contents, so trying
+  twice still makes one photo. The rules take shots for a week after a roll
+  develops.
 - **Deleting a roll** develops it first if it's still shooting: nobody can
   read a roll's photos before then, the owner included, so otherwise they
   couldn't be found to delete. The push Worker then drops everyone's reminder
@@ -643,20 +669,28 @@ readers, and the rules run the hate filter over them; the editor runs
   share sheet only opens straight after a tap). Made on the device; nothing
   is uploaded.
 
-## Rolls camera (`components/rolls`, `lib/camera/digicam.js`, `lib/camera/shutter.js`)
+## Rolls camera (`features/rolls/RollCamera.jsx`, `lib/camera/digicam.js`, `lib/camera/shutter.js`)
 
-**Holding up through a night** (12 to 21 November 2026 fixes):
+**Holding up through a night** (November and December 2026 fixes):
 
 - The flash (`torch`) is applied with the constraints the camera was opened
   with: `applyConstraints` replaces them all, and some phones fell back to
   their smallest picture after the first flash, changing the viewfinder's
   shape and softening every later shot.
-- Shots develop one after another in the background (at most two waiting,
-  each a full-size frame), so the shutter is ready again as soon as the frame
-  is grabbed; `developFrame` pauses between its heavy steps so taps get a
-  turn. Every canvas is emptied once used (`width = height = 0`): Safari frees
-  canvas memory slowly, and a run of shots could use up its allowance, after
-  which drawing fails.
+- The photo is taken as the finger goes down (`onPointerDown`). Phones don't
+  count a press as a click if it's held for half a second, slides a little or
+  comes with another finger on the screen, so waiting for the click missed
+  those. The click still does what browsers only allow in one: sound, an
+  iPhone's buzz, playing a stalled preview; and one with no press before it
+  (a keyboard, a screen reader) takes a photo.
+- Messages show at the top while a camera is open (`data-messages="top"` in
+  `index.css`): at the bottom they covered the shutter.
+- The shutter is ready again as soon as the frame is kept, about a twentieth
+  of a second; developing happens later, one shot at a time. Neither a
+  stalled preview nor a torch that doesn't answer holds it up for more than a
+  second and a half. Every canvas is emptied once used (`width = height = 0`):
+  Safari frees canvas memory slowly, and a run of shots could use up its
+  allowance, after which drawing fails.
 - `useCamera`'s watchdog plays a picture that has stopped moving again after
   2.5 seconds, and reopens the camera after 6 (at most three times a minute).
 - The camera's turn (`useTurn`) is read again 150 ms and 600 ms after the
@@ -670,8 +704,8 @@ The shot now waits until the light shows in the picture (the brightness of a
 second; in a bright place it only waits a moment, and time the phone was too
 busy to look doesn't count against the wait. While a shot is being taken,
 earlier shots' developing and image checks wait (`holdBackground`,
-`backgroundTurn`), since they run on the same thread as the timing and could
-freeze it at exactly the wrong moment. A selfie's flash fills the whole screen
+`backgroundTurn`): where there's no worker for them, they'd freeze the timing
+at exactly the wrong moment. A selfie's flash fills the whole screen
 with white. The look follows whether the flash really fired: with the flash
 switched on but no torch in the browser (said once a visit), it's the
 natural-light look, not the flash's. A pitch-black frame isn't taken, and no
@@ -1187,9 +1221,16 @@ rules only accept Worker links under the writer's own uid (`ownCloudMedia`,
 deletes its files there, and a post that fails to save removes the photos it
 uploaded. The Storage SDK is loaded lazily.
 
+## Testing locally
+
+`npm run dev:local` runs Mesh against Firebase's emulators, so accounts can be
+made and rolls shot without touching the real project. Start them first
+(they need Java): `npx firebase emulators:start --project demo-mesh --only
+auth,firestore`. Photos go to `http://localhost:8790`, which needs something
+there that answers as the media Worker does.
+
 ## Limitations
 
-- No push notifications (needs a server to send FCM messages).
 - Search ranks a client-side candidate pool; it needs a hosted index at scale.
 - Per-format brick caps are enforced client-side for list queries.
 - Moderation is pattern-based; image, video and audio aren't analysed.
@@ -1198,5 +1239,6 @@ uploaded. The Storage SDK is loaded lazily.
   photo's file stays on the media Worker until the person who took it deletes
   their account, and still counts towards their roll allowance. Removing it
   needs the Worker to check the roll with Firestore.
-- Roll shots that haven't saved yet are held in memory, so closing Mesh while
-  they wait for a connection loses them.
+- A roll shot only saves while Mesh is open. One still on the phone when its
+  browser clears Mesh's storage (Safari does after a week without a visit,
+  unless Mesh is on the home screen) is lost.

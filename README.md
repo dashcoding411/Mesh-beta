@@ -21,6 +21,7 @@ npm run dev          # http://localhost:5173
 | Command | |
 | --- | --- |
 | `npm run dev` | Dev server with HMR |
+| `npm run dev:local` | The same, on Firebase's emulators instead of the real project (docs/architecture.md, Testing locally) |
 | `npm test` | Vitest (`npm run test:watch` to watch) |
 | `npm run lint` | ESLint |
 | `npm run typecheck` | TypeScript (strict for `.ts` / `.tsx` files) |
