@@ -7,8 +7,9 @@ import Switch from "@/components/ui/Switch";
 
 // Asks before anything optional loads. Until someone chooses, only essential
 // storage is used: closing or ignoring the banner never counts as a yes.
-// "Essential only" is offered exactly as prominently as "Allow all".
-export default function StorageNotice({ onReadMore }) {
+// "Essential only" is offered exactly as prominently as "Allow all". `ask`
+// false holds the banner back where it would be in the way.
+export default function StorageNotice({ ask = true, onReadMore }) {
   const consent = useConsent();
   const [choosing, setChoosing] = useState(false);
 
@@ -20,7 +21,7 @@ export default function StorageNotice({ onReadMore }) {
 
   return (
     <>
-      {consent === null && !choosing && optionalItems().length > 0 && (
+      {ask && consent === null && !choosing && optionalItems().length > 0 && (
         <aside aria-label="Cookies on Mesh" data-cookie-banner
           className="fixed inset-x-3 bottom-[calc(68px+env(safe-area-inset-bottom))] z-overlay rounded-card border border-line-strong bg-surface-2 p-4 shadow-overlay anim-rise md:bottom-4 md:left-auto md:right-[92px] md:w-[400px] xl:right-[272px]">
           <div className="flex gap-3">

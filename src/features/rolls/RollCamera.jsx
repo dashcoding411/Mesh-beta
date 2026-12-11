@@ -83,6 +83,9 @@ const CLICK_AFTER_MS = 700; // how soon after a press the click it makes can com
 const FACING_KEY = "mesh:camera-facing";
 const FLASH_KEY = "mesh:roll-flash";
 const SOUND_KEY = "mesh:roll-sound";
+// The bars above and below the viewfinder are as wide as it is, but never too
+// narrow for their buttons: on a short screen the viewfinder is slim.
+const BAR = "w-full max-w-[min(100cqw,max(360px,calc((100cqh-190px)*0.75)))]";
 // Nothing here zooms, scrolls or selects text under a firm press.
 const PRESSABLE = { containerType: "size", touchAction: "none", WebkitTouchCallout: "none" };
 const read = (k, fallback) => { try { return localStorage.getItem(k) || fallback; } catch { return fallback; } };
@@ -554,7 +557,7 @@ export default function RollCamera({ roll, used, onClose }) {
         paddingBottom: "max(env(safe-area-inset-left), env(safe-area-inset-right))",
       } : PRESSABLE}
       className={`fixed z-[55] flex select-none flex-col items-center justify-center bg-[#0b0b0d] text-white anim-fade ${turn ? "" : "inset-0"}`}>
-      <div className="flex w-full max-w-[min(100cqw,calc((100cqh-190px)*0.75))] items-center justify-between px-3 pt-safe">
+      <div className={`flex items-center justify-between px-3 pt-safe ${BAR}`}>
         {closeButton}
         <div className="min-w-0 flex-1 px-2 text-center">
           <p className="truncate text-callout font-semibold">{roll.title}</p>
@@ -563,7 +566,7 @@ export default function RollCamera({ roll, used, onClose }) {
         <div className="flex">{soundAndFlash}</div>
       </div>
       {viewfinder}
-      <div className="grid w-full max-w-[min(100cqw,calc((100cqh-190px)*0.75))] grid-cols-3 items-center px-6 pb-safe pt-5">
+      <div className={`grid grid-cols-[1fr_auto_1fr] items-center px-6 pb-safe pt-5 ${BAR}`}>
         {rockerControl}
         {shutterButton}
         {flipButton || <span />}

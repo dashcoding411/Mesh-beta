@@ -565,7 +565,8 @@ export default function App() {
           <NotificationBanner notices={notices} hidden={hiddenAuthors}
             onNotificationsPage={page.tab === "home" && page.section === "notifications"} />
         )}
-        <StorageNotice onReadMore={() => navigate("/legal/cookies")} />
+        {/* Not over a roll: on a phone it covers the buttons to join and shoot. */}
+        <StorageNotice ask={!onRolls} onReadMore={() => navigate("/legal/cookies")} />
         {signedIn && rollSignal.fresh && !onRolls && (
           <RollReady key={rollSignal.fresh.id} roll={rollSignal.fresh} onDone={() => setRollSignal((s) => ({ ...s, fresh: null }))} />
         )}

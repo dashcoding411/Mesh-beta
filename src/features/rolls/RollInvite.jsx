@@ -18,9 +18,9 @@ export function GuestInvite({ rollId }) {
   // in Safari, or inside the app they were tapped in, each signed in (or not)
   // on its own. So someone already on Mesh can land here signed out.
   const why = inAppBrowser()
-    ? "This link opened inside another app's browser, which doesn't know you're signed in to Mesh. Copy the link and open it in Mesh, or in Safari or Chrome where you're signed in."
+    ? "This opened inside another app, which doesn't know you're signed in. Copy the link and open it in Mesh, or in your browser."
     : isIOS() && !isStandalone()
-      ? "Links open in Safari, which signs in separately from Mesh on your home screen. Open Mesh from your home screen and tap Scan QR code in Rolls, or copy this link and tap Paste link there. Or log in here."
+      ? "Log in above. Or if Mesh is on your home screen, open it there and tap Scan QR code in Rolls, or copy this link and tap Paste link."
       : "You're not signed in on this browser. Log in, or copy the link and open it where you use Mesh.";
   const signIn = (how) => {
     noteJoining(rollId);
@@ -32,7 +32,7 @@ export function GuestInvite({ rollId }) {
         <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#111114] text-[#ff9b2f]"><Aperture size={30} aria-hidden="true" /></span>
         <h1 className="mt-4 font-display text-title-1">You're invited to a roll</h1>
         <p className="mx-auto mt-2 max-w-md text-body text-fg-muted">
-          A roll is a shared disposable camera. Everyone gets {SHOTS_PER_PERSON} shots, nobody sees a thing until it develops, then everyone gets every photo at once. Join Mesh to add your shots and see everyone's.
+          A shared disposable camera. Everyone gets {SHOTS_PER_PERSON} shots, and nobody sees a thing until it develops.
         </p>
         <div className="mt-6 flex justify-center gap-2">
           <Button variant="primary" onClick={() => signIn("signup")}>Sign up to join</Button>
