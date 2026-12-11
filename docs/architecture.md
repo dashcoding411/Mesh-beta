@@ -72,6 +72,15 @@ Composite indexes are declared in `firestore.indexes.json`.
   `/u/<uid>` link resolves and swaps its address for the handle.
 - **Own profile.** `myProfile()` (`data/users.js`) keeps the signed-in
   profile current with one snapshot listener instead of a read per write.
+- **Saving** (`lib/saves.ts`). Everything that saves imports `setDoc`,
+  `writeBatch` and the rest from here, not from Firebase (the linter insists).
+  When Firestore's connection restarts (signal comes back, a sign-in token is
+  renewed), it sends again every save it's had no answer to. If the first
+  copy had arrived, the rules usually refuse the second, so Firebase reports
+  a save that worked as `permission-denied`. These look for a refused save on
+  the server before letting it fail. `lib/steadyConnection.ts` keeps Mesh from
+  causing restarts itself: Firestore restarts when it's told of a sign-in
+  token, even one it has, as `user.reload()` does.
 - **Opening quickly** (`lib/snapshot.js`). The signed-in account (profile,
   settings, who you follow, block and mute) and the top of Home (topic
   "all", up to a day old) are copied to local storage under `mesh:snap:`.

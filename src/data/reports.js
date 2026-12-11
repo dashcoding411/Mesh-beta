@@ -1,9 +1,9 @@
 // Reports, the moderation queue and suspensions.
 import {
-  collection, deleteDoc, doc, getDoc, getDocs, increment, limit, query, serverTimestamp, setDoc,
-  Timestamp, updateDoc, where, writeBatch,
+  collection, doc, getDoc, getDocs, increment, limit, query, serverTimestamp, Timestamp, where,
 } from "firebase/firestore";
 import { db } from "@/firebase";
+import { deleteDoc, setDoc, updateDoc, writeBatch } from "@/lib/saves";
 import { me, snapToList, tsMillis } from "./core.js";
 import { deleteCommentAndCount, hidePost } from "./posts.js";
 import { myProfile } from "./users.js";

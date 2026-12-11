@@ -1,8 +1,9 @@
 // Story highlights (users/{uid}/highlights): named sets of past stories kept
 // on the profile. Each story keeps its own audience, so a followers-only
 // story in a highlight still only plays for followers.
-import { addDoc, collection, deleteDoc, doc, getDocs, limit, query, serverTimestamp, updateDoc, where } from "firebase/firestore";
+import { collection, doc, getDocs, limit, query, serverTimestamp, where } from "firebase/firestore";
 import { db } from "@/firebase";
+import { addDoc, deleteDoc, updateDoc } from "@/lib/saves";
 import { me, snapToList, tsMillis } from "./core.js";
 import { fetchStory } from "./stories.js";
 

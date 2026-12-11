@@ -3,13 +3,12 @@
 // the actor's name/photo; ids are deterministic per action so repeats
 // overwrite rather than duplicate. Failures are swallowed: the action stands.
 
-import {
-  collection, deleteDoc, doc, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, writeBatch,
-} from "firebase/firestore";
+import { collection, doc, limit, onSnapshot, orderBy, query, serverTimestamp } from "firebase/firestore";
 import { db } from "@/firebase";
 import { me, tsMillis } from "./core.js";
 import { myProfile } from "./users.js";
 import { pushNotice } from "@/lib/push.js";
+import { deleteDoc, setDoc, writeBatch } from "@/lib/saves";
 
 // Never pushed: Mesh doesn't buzz people about likes and reposts.
 const IN_APP_ONLY = new Set(["like", "repost", "storylike"]);

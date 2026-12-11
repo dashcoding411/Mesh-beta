@@ -6,9 +6,10 @@
 // you haven't interacted with for 90 days is forgotten, and only the 500 most
 // recent are kept.
 import {
-  collection, deleteField, doc, getDoc, getDocs, increment, limit, query, serverTimestamp, setDoc, updateDoc, writeBatch,
+  collection, deleteField, doc, getDoc, getDocs, increment, limit, query, serverTimestamp,
 } from "firebase/firestore";
 import { db } from "@/firebase";
+import { setDoc, updateDoc, writeBatch } from "@/lib/saves";
 import { me, tsMillis } from "./core.js";
 
 const AFFINITY_DAYS = 90;

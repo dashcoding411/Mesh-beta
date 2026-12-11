@@ -1,9 +1,10 @@
 // Appeals (appeals/{id}): someone whose words were blocked asks a person to
 // look again. Staff uphold or overturn it and the author is told. Overturned
 // text can then be posted by its author (lib/safety/moderation allowOverturned).
-import { addDoc, collection, doc, getDocs, limit, query, serverTimestamp, updateDoc, where } from "firebase/firestore";
+import { collection, doc, getDocs, limit, query, serverTimestamp, where } from "firebase/firestore";
 import { db } from "@/firebase";
 import { allowOverturned } from "@/lib/safety/moderation";
+import { addDoc, updateDoc } from "@/lib/saves";
 import { me, snapToList, tsMillis } from "./core.js";
 import { myProfile } from "./users.js";
 import { notify } from "./notifications.js";

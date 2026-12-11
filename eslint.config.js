@@ -51,6 +51,21 @@ export default defineConfig([
     },
   },
   {
+    // Saving goes through lib/saves, which knows when a save that's reported
+    // as refused really worked.
+    files: ['src/**/*.{js,jsx,ts,tsx}'],
+    ignores: ['src/lib/saves.ts', 'src/**/__tests__/**'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        paths: [{
+          name: 'firebase/firestore',
+          importNames: ['addDoc', 'arrayRemove', 'arrayUnion', 'deleteDoc', 'setDoc', 'updateDoc', 'writeBatch'],
+          message: 'Import it from "@/lib/saves".',
+        }],
+      }],
+    },
+  },
+  {
     // Build scripts, config and tests run in Node.
     files: ['scripts/**/*.{js,mjs}', '*.config.js', 'src/**/*.test.js', 'src/**/__tests__/**'],
     languageOptions: { globals: { ...globals.node } },

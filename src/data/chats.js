@@ -1,7 +1,6 @@
 // Conversations, messages, reactions, typing, read state, polls and thoughts.
 import {
-  arrayRemove, arrayUnion, collection, deleteDoc, deleteField, doc, getDoc, getDocs, limit,
-  onSnapshot, orderBy, query, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
+  collection, deleteField, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, Timestamp, where,
 } from "firebase/firestore";
 import { db } from "@/firebase";
 import { storeChatPhoto, storeVoiceNote } from "@/lib/media";
@@ -9,6 +8,7 @@ import { assertSafe } from "@/lib/safety/imageCheck";
 import { me, snapToList, tsMillis } from "./core.js";
 import { fetchProfile, myProfile } from "./users.js";
 import { pushMessage } from "@/lib/push.js";
+import { arrayRemove, arrayUnion, deleteDoc, setDoc, updateDoc, writeBatch } from "@/lib/saves";
 import { inWindow } from "./limits.js";
 
 // Every bubble colour keeps white text at WCAG AA contrast (4.5:1+).

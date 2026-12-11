@@ -2,9 +2,10 @@
 // applicant and the news team (firestore.rules). Proof photos are kept as
 // small images in proof/{1-3} until the news team decides; then they and the
 // CV details are deleted, so only the outcome stays.
-import { collection, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc, where, writeBatch } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, limit, query, serverTimestamp, where } from "firebase/firestore";
 import { db } from "@/firebase";
 import { compressImage } from "@/lib/media";
+import { setDoc, writeBatch } from "@/lib/saves";
 import { me, snapToList, tsMillis } from "./core.js";
 import { fetchProfile } from "./users.js";
 import { notify } from "./notifications.js";

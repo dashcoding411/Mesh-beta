@@ -1,7 +1,7 @@
 // Posts and interactions on them: likes, saves, sends, reposts, hides, comments.
 import {
-  collection, collectionGroup, deleteDoc, doc, documentId, getDoc, getDocs, increment, limit, orderBy, query, serverTimestamp,
-  setDoc, Timestamp, updateDoc, where, writeBatch,
+  collection, collectionGroup, doc, documentId, getDoc, getDocs, increment, limit, orderBy, query, serverTimestamp,
+  Timestamp, where,
 } from "firebase/firestore";
 import { auth, db, loadStorage } from "@/firebase";
 import { navigate } from "@/lib/router";
@@ -14,6 +14,7 @@ import { removeFromAllAlbums } from "./albums.js";
 import { mentionedHandles, notify, unnotify } from "./notifications.js";
 import { isFreshAccount } from "@/lib/safety/fresh.js";
 import { isVerifiedUser } from "@/lib/safety/verified.js";
+import { deleteDoc, setDoc, updateDoc, writeBatch } from "@/lib/saves";
 import { bumpAffinity, fetchAffinity, flushAffinity } from "./affinity.js";
 
 // post: photo (Still), text: up to 500 chars (Strand), short: video up to

@@ -1,8 +1,9 @@
 // Stories (24h) with author-only views and likes, DM replies, and public echoes.
 import {
-  addDoc, collection, deleteDoc, doc, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, Timestamp, where, writeBatch,
+  collection, doc, getDoc, getDocs, limit, orderBy, query, serverTimestamp, Timestamp, where,
 } from "firebase/firestore";
 import { db } from "@/firebase";
+import { addDoc, deleteDoc, setDoc, writeBatch } from "@/lib/saves";
 import { me, snapToList, tsMillis } from "./core.js";
 import { deleteInline } from "./posts.js";
 import { deleteCloudMedia } from "./uploads.js";

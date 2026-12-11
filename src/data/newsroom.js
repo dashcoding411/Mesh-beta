@@ -2,10 +2,11 @@
 // Document model and merge logic live in ../storyDoc.js.
 
 import {
-  addDoc, collection, deleteDoc, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, runTransaction,
-  serverTimestamp, setDoc, updateDoc, where, increment, writeBatch,
+  collection, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, runTransaction, serverTimestamp, where,
+  increment,
 } from "firebase/firestore";
 import { db } from "@/firebase";
+import { addDoc, deleteDoc, setDoc, updateDoc, writeBatch } from "@/lib/saves";
 import { me, snapToList, tsMillis } from "./core.js";
 import { fetchProfile, myProfile, uidForUsername } from "./users.js";
 import { blocksFromDoc, blocksToDoc, mergeStory, newBlock } from "@/lib/storyDoc.js";

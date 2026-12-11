@@ -1,11 +1,9 @@
 // Brick groups: a few friends compare bricked time privately (like a study
 // group). Each member's entry mirrors their verified brickStats and current
 // brick; the rules check every number against the real thing.
-import {
-  addDoc, arrayRemove, arrayUnion, collection, deleteDoc, doc, getDoc, getDocs, limit, query, serverTimestamp,
-  setDoc, updateDoc, where, writeBatch,
-} from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, limit, query, serverTimestamp, where } from "firebase/firestore";
 import { db } from "@/firebase";
+import { addDoc, arrayRemove, arrayUnion, deleteDoc, setDoc, updateDoc, writeBatch } from "@/lib/saves";
 import { me, snapToList } from "./core.js";
 import { myProfile } from "./users.js";
 

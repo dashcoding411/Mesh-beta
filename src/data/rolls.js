@@ -3,8 +3,8 @@
 // default. The rules hold the line: photos are unreadable before developAt,
 // and each shot is tied to the shooter's count so 27 means 27.
 import {
-  arrayRemove, arrayUnion, collection, deleteDoc, disableNetwork, doc, enableNetwork, getDoc, getDocsFromServer, limit, orderBy,
-  query, serverTimestamp, setDoc, Timestamp, updateDoc, where,
+  collection, disableNetwork, doc, enableNetwork, getDoc, getDocsFromServer, limit, orderBy, query, serverTimestamp,
+  Timestamp, where,
 } from "firebase/firestore";
 import { db } from "@/firebase";
 import { me, snapToList, tsMillis } from "./core.js";
@@ -13,6 +13,7 @@ import { forgetShots, noneUsedYet, removeShotFiles, SHOTS_PER_PERSON } from "./r
 import { dataUrlBlob, fetchInline, isInline } from "@/lib/media";
 import { forget, pushRollDeveloped, remind } from "@/lib/push.js";
 import { siteOrigin } from "@/lib/native.js";
+import { arrayRemove, arrayUnion, deleteDoc, setDoc, updateDoc } from "@/lib/saves";
 import { within } from "@/lib/within";
 
 export const MAX_MEMBERS = 50;
@@ -164,9 +165,20 @@ export async function updateRoll(roll, fields) {
   await soon(updateDoc(rollRef(roll.id), allowed));
 }
 
+async function developNow(roll) {
+  try {
+    await soon(updateDoc(rollRef(roll.id), { developAt: serverTimestamp() }));
+  } catch (err) {
+    // A roll only develops once: if Firestore sent this twice (lib/saves.ts),
+    // its time has been moved already.
+    const latest = err?.code === "permission-denied" ? await fetchRoll(roll.id) : null;
+    if (!latest || tsMillis(latest.developAt) >= tsMillis(roll.developAt)) throw err;
+  }
+}
+
 /** Whoever started it (or Mesh staff, for testing): shooting ends and everyone sees every photo now. */
 export async function developRollNow(roll) {
-  await soon(updateDoc(rollRef(roll.id), { developAt: serverTimestamp() }));
+  await developNow(roll);
   // Everyone's "developed" notification goes out now rather than at the old time.
   pushRollDeveloped(roll.id);
 }
@@ -193,7 +205,7 @@ export async function deleteRoll(roll) {
   // Nobody can read a roll's photos until it develops, its owner included.
   // So one deleted while it's still shooting develops first: otherwise
   // everyone's photos would be left behind with no roll to find them by.
-  if (!isDeveloped(roll)) await soon(updateDoc(rollRef(roll.id), { developAt: serverTimestamp() }));
+  if (!isDeveloped(roll)) await developNow(roll);
   const photos = (await readPhotos(query(collection(db, "rolls", roll.id, "photos"), limit(2000)))).docs;
   const counts = (await soon(getDocsFromServer(query(collection(db, "rolls", roll.id, "shots"), limit(100))))).docs;
   // All at once: a full roll one after another would take minutes.

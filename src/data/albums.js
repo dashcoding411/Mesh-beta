@@ -1,10 +1,9 @@
 // Saved albums (users/{uid}/albums): your saved posts filed into named
 // groups, like collections on Instagram. A post can be in several albums.
 // Private to you. Unsaving a post takes it out of every album.
-import {
-  addDoc, arrayRemove, arrayUnion, collection, deleteDoc, doc, getDoc, getDocs, limit, query, serverTimestamp, updateDoc, where,
-} from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, limit, query, serverTimestamp, where } from "firebase/firestore";
 import { db } from "@/firebase";
+import { addDoc, arrayRemove, arrayUnion, deleteDoc, updateDoc } from "@/lib/saves";
 import { me, snapToList, tsMillis } from "./core.js";
 
 export const ALBUM_NAME_MAX = 30;

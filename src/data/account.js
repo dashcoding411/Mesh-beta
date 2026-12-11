@@ -1,5 +1,5 @@
 // Data export and account deletion.
-import { collection, deleteDoc, doc, getDoc, getDocs, increment, limit, query, serverTimestamp, updateDoc, where, writeBatch } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, increment, limit, query, serverTimestamp, where } from "firebase/firestore";
 import { auth, db } from "@/firebase";
 import { fetchGroups, fetchMembership, leaveGroup, deleteGroup } from "./circles.js";
 import { me, snapToList } from "./core.js";
@@ -16,6 +16,7 @@ import { fetchMyAppeals } from "./appeals.js";
 import { fetchMyStories } from "./newsroom.js";
 import { deleteAllCloudMedia } from "./uploads.js";
 import { clearContactMatches, fetchContactMatches, isFindable, setFindable } from "@/lib/contacts.js";
+import { deleteDoc, updateDoc, writeBatch } from "@/lib/saves";
 import { deleteNews } from "./news.js";
 import { deleteStory } from "./stories.js";
 import { deletePost, fetchComments, fetchPostsByAuthor, fetchRepostsBy } from "./posts.js";

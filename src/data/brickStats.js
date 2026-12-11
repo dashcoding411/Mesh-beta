@@ -4,12 +4,13 @@
 // unchanged that day. Stats are private unless `public` is set.
 
 import {
-  collection, doc, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, Timestamp, where,
+  collection, doc, getDoc, getDocs, limit, orderBy, query, serverTimestamp, Timestamp, where,
 } from "firebase/firestore";
 import { db } from "@/firebase";
 import { me, snapToList } from "./core.js";
 import { myProfile } from "./users.js";
 import { localParts } from "@/lib/brick.js";
+import { setDoc } from "@/lib/saves";
 
 const statsRef = (uid) => doc(db, "brickStats", uid);
 const DAY = 86400000;

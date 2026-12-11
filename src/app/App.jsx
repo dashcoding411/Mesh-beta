@@ -136,10 +136,9 @@ export default function App() {
         }
         noteSignedIn(u.uid);
         // Mesh has opened signed in without asking whether that's still good
-        // (lib/signedInAtOnce.ts), so it asks once things have loaded: the
-        // answer makes Firestore reconnect. If an email has been confirmed
-        // since the last visit, the sign-in token is renewed so the rules
-        // see it too (lib/auth.js).
+        // (lib/signedInAtOnce.ts), so it asks once things have loaded. If an
+        // email has been confirmed since the last visit, the sign-in token
+        // is renewed so the rules see it too (lib/auth.js).
         setTimeout(() => { checkSignIn(auth, u).then(() => syncVerifiedToken(u)).catch(() => {}); }, 4000);
         // Open straight away from this device's copy of the account, then
         // bring it up to date. Anything that can't be read keeps the copy.

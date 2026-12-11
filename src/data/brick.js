@@ -1,7 +1,7 @@
 // Brick mode persistence. Policy logic lives in ../brick.js and is mirrored in the rules.
 
 import {
-  collection, deleteDoc, doc, getDoc, getDocs, increment, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch,
+  collection, doc, getDoc, getDocs, increment, onSnapshot, query, serverTimestamp, where,
 } from "firebase/firestore";
 import { db } from "@/firebase";
 import { me, snapToList } from "./core.js";
@@ -11,6 +11,7 @@ import {
   COOL_OFF_MS, applyChange, carryTightening, dayKey, deviceOffset, deviceZone, emptyLayer, isTighterOrSame, layerToDoc, policyFromDoc,
   slotsChanged, tightest, withBrickUntil,
 } from "@/lib/brick.js";
+import { deleteDoc, setDoc, updateDoc, writeBatch } from "@/lib/saves";
 
 const lockRef = (uid) => doc(db, "locks", uid);
 

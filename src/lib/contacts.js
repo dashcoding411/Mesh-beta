@@ -5,8 +5,9 @@
 // rules recompute it from their sign-in, so nobody can claim someone else's).
 // Contacts' names, numbers and emails are never sent or stored; only the
 // accounts found are saved, privately, for suggestions.
-import { deleteDoc, doc, getDoc, serverTimestamp, setDoc } from "firebase/firestore";
+import { doc, getDoc, serverTimestamp } from "firebase/firestore";
 import { auth, db } from "@/firebase";
+import { deleteDoc, setDoc } from "@/lib/saves";
 
 const NAMESPACE = "mesh-contact-v1:";
 export const MAX_IDENTIFIERS = 1500;

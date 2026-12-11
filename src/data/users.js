@@ -1,10 +1,11 @@
 // Profiles, handles, private preferences, follows, blocking and privacy.
 import {
-  addDoc, arrayRemove, arrayUnion, collection, deleteDoc, deleteField, doc, documentId, endAt, getDoc, getDocs, increment, limit,
-  onSnapshot, orderBy, query, serverTimestamp, setDoc, startAt, updateDoc, where, writeBatch,
+  collection, deleteField, doc, documentId, endAt, getDoc, getDocs, increment, limit, onSnapshot, orderBy, query,
+  serverTimestamp, startAt, where,
 } from "firebase/firestore";
 import { db } from "@/firebase";
 import { navigate } from "@/lib/router";
+import { addDoc, arrayRemove, arrayUnion, deleteDoc, setDoc, updateDoc, writeBatch } from "@/lib/saves";
 import { me, snapToList, tsMillis } from "./core.js";
 import { bumpAffinity, deleteInline, fetchPostsByAuthor, SIGNAL } from "./posts.js";
 import { uploadMedia } from "./uploads.js";

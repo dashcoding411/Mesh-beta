@@ -1,8 +1,9 @@
 // Published news, correction requests and corrections.
 import {
-  addDoc, arrayUnion, collection, doc, getDoc, getDocs, limit, orderBy, query, serverTimestamp, Timestamp, updateDoc, where, writeBatch,
+  collection, doc, getDoc, getDocs, limit, orderBy, query, serverTimestamp, Timestamp, where,
 } from "firebase/firestore";
 import { db } from "@/firebase";
+import { addDoc, arrayUnion, updateDoc, writeBatch } from "@/lib/saves";
 import { me, snapToList } from "./core.js";
 import { deleteInline } from "./posts.js";
 import { deleteCloudMedia } from "./uploads.js";

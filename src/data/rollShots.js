@@ -2,12 +2,13 @@
 // saved in the background (lib/shots): this is the part that talks to Mesh's
 // servers, and how many of someone's 27 are gone.
 import {
-  collection, doc, getDocFromServer, getDocsFromServer, increment, onSnapshot, query, serverTimestamp, Timestamp, where,
-  writeBatch,
+  collection, doc, getDocFromServer, getDocsFromServer, increment, onSnapshot, query, serverTimestamp, Timestamp,
+  where,
 } from "firebase/firestore";
 import { db } from "@/firebase";
 import { backgroundTurn } from "@/lib/camera/flashSync";
 import { checkFile } from "@/lib/safety/imageCheck";
+import { writeBatch } from "@/lib/saves";
 import { createSaver, Refused } from "@/lib/shots/saver";
 import { createVault, placesHere } from "@/lib/shots/vault";
 import { readSnapshot, saveSnapshot } from "@/lib/snapshot";

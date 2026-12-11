@@ -8,6 +8,7 @@ import { keepToken, keptToken } from "@/lib/botCheckToken";
 import { isNativeApp } from "@/lib/native";
 import { recaptchaReady } from "@/lib/recaptcha";
 import { signedInAtOnce } from "@/lib/signedInAtOnce";
+import { steadyConnection } from "@/lib/steadyConnection";
 import { within } from "@/lib/within";
 import { withoutIndexedDB } from "@/lib/withoutIndexedDB";
 
@@ -172,6 +173,7 @@ export const auth = initializeAuth(app, {
   ...(returningFromSignIn ? { popupRedirectResolver: browserPopupRedirectResolver } : {}),
 });
 signedInAtOnce(auth);
+steadyConnection(app, auth);
 // Auto-detected long polling for proxies that break streaming.
 export const db = initializeFirestore(app, {
   experimentalAutoDetectLongPolling: true,

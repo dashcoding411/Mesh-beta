@@ -1,7 +1,6 @@
 // Gatherings (events): RSVPs, invites, discussion and calendar export.
 import {
-  addDoc, arrayRemove, arrayUnion, collection, deleteDoc, doc, documentId, getDoc, getDocs, increment, limit,
-  orderBy, query, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
+  collection, doc, documentId, getDoc, getDocs, increment, limit, orderBy, query, serverTimestamp, Timestamp, where,
 } from "firebase/firestore";
 import { auth, db } from "@/firebase";
 import { me, snapToList, tsMillis } from "./core.js";
@@ -11,6 +10,7 @@ import { deleteCloudMedia, uploadPhotos } from "./uploads.js";
 import { deleteInline } from "./posts.js";
 import { forget, remind } from "@/lib/push.js";
 import { siteOrigin } from "@/lib/native.js";
+import { addDoc, arrayRemove, arrayUnion, deleteDoc, setDoc, updateDoc, writeBatch } from "@/lib/saves";
 
 // Public gatherings: going/interested. Private: going/maybe/not going.
 
