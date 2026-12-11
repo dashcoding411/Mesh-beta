@@ -52,6 +52,15 @@ group("edge worker", () => {
     expect(out).toContain("<title>Price $&amp; $&#39; $1 · Mesh</title>");
     expect(out.match(/<head>/g)).toHaveLength(1);
   });
+  it("sends anyone who typed www to the same page without it", async () => {
+    const at = (path) => worker.fetch(new Request(`https://www.joinmesh.social${path}`), { SITE: "https://joinmesh.social" }, {});
+    for (const path of ["/", "/rolls/abc123?invite=1", "/__/auth/handler"]) {
+      const res = await at(path);
+      expect(res.status).toBe(301);
+      expect(res.headers.get("location")).toBe(`https://joinmesh.social${path}`);
+    }
+  });
+
   it("sends Mesh's own Google answer on to /login, fragment and all", async () => {
     const res = await worker.fetch(new Request("https://joinmesh.social/__/auth/handler"), {}, {});
     const html = await res.text();

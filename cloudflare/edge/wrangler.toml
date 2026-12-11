@@ -6,9 +6,9 @@ main = "src/worker.js"
 compatibility_date = "2026-09-01"
 workers_dev = false
 
-# Only these paths go through the Worker; everything else (the app's code,
-# images, the API) goes straight to Firebase and doesn't count against the
-# free plan's requests.
+# Only these go through the Worker; everything else (the app's code, images,
+# the API) goes straight to Firebase and doesn't count against the free
+# plan's requests.
 routes = [
   { pattern = "joinmesh.social/news/*", zone_name = "joinmesh.social" },
   { pattern = "joinmesh.social/p/*", zone_name = "joinmesh.social" },
@@ -22,6 +22,8 @@ routes = [
   { pattern = "joinmesh.social/sitemap-gatherings.xml", zone_name = "joinmesh.social" },
   # Firebase's sign-in helper pages, cached (see AUTH_PAGES).
   { pattern = "joinmesh.social/__/auth/*", zone_name = "joinmesh.social" },
+  # For anyone typing www: sent on to the same page at joinmesh.social.
+  { pattern = "www.joinmesh.social", custom_domain = true },
 ]
 
 [vars]

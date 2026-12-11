@@ -1178,7 +1178,8 @@ through Firestore's REST API and writes the page's title, description, image,
 canonical link and, for stories, NewsArticle data and readable text into the
 HTML. `/og/media/{id}` serves inline photos as images for previews, and
 `/sitemap-news.xml` lists published stories. Everything else goes straight to
-Firebase.
+Firebase. `www.joinmesh.social` is the Worker's alone, and sends people to the
+same page at joinmesh.social.
 
 ## Push notifications (`cloudflare/push`, `lib/push.js`)
 

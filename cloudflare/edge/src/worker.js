@@ -18,6 +18,7 @@ const AUTH_PAGE_TTL = 1800;
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
+    if (url.hostname.startsWith("www.")) return Response.redirect(`${env.SITE}${url.pathname}${url.search}`, 301);
     try {
       // Google's answer to Mesh's own sign-in (src/lib/auth.js, finishGoogleDirect)
       // comes here with no query string; Firebase's always has one.
