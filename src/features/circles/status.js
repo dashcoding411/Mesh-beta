@@ -2,7 +2,7 @@ import { BadgeCheck, Ban, Clock, Hourglass, Link2Off, Lock, UserCheck, PhoneOff,
 import { canJoinDirectly, effectiveAutomod, isCircleMod, isMuted } from "@/data";
 import { clockTime, plural } from "@/lib/format";
 
-/** User-facing posting status. Mirrors circlePostOkAs in the rules. */
+/** User-facing posting status. Mirrors circlePostOk in the rules. */
 export function postingStatus(group, membership) {
   const automod = effectiveAutomod(group);
   if (!membership) return { ok: false, reason: "Join this circle to post in it." };

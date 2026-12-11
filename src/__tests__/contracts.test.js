@@ -8,8 +8,9 @@ import { INTEREST_IDS, NEWS_TOPICS } from "@/lib/interests";
 
 const rules = readFileSync(new URL("../../firestore.rules", import.meta.url), "utf8");
 const listIn = (fn) => {
-  const m = rules.match(new RegExp(`function ${fn}\\(\\) \\{\\s*return \\[([^\\]]*)\\]`));
-  return m[1].split(",").map((s) => s.trim().replace(/'/g, "")).filter(Boolean);
+  // Written out, or as one string split up (which costs the rules less).
+  const m = rules.match(new RegExp(`function ${fn}\\(\\) \\{\\s*return (?:\\[([^\\]]*)\\]|'([^']*)'\\.split)`));
+  return (m[1] ?? m[2]).split(",").map((s) => s.trim().replace(/'/g, "")).filter(Boolean);
 };
 
 describe("app and security rules agree", () => {
@@ -84,9 +85,13 @@ describe("app and security rules agree", () => {
     const posts = readFileSync(new URL("../data/posts.js", import.meta.url), "utf8");
     const max = Number(posts.match(/export const MAX_SLIDES = (\d+);/)[1]);
     const rule = rules.match(/function slidesOk[\s\S]*?\n {4}\}/)[0];
-    expect(rule).toContain(`n <= ${max}`);
+    expect(rule).toContain(`list.size() <= ${max}`);
     expect(rule).toContain("slideOk(list[0])");
-    for (let i = 1; i < max; i++) expect(rule).toContain(`list[${i}].url.matches(re)`);
+    // `l` is the list over and over, so these are every photo however few there are.
+    expect(rule).toContain(`[${Array.from({ length: max }, (_, i) => `l[${i}].url`).join(", ")}]`);
+    expect(rule).toContain(`){${max - 1}}$'`);
+    const copies = rule.match(/let l = list((?:\.concat\(list\))+);/)[1].split(".concat").length;
+    expect(copies * 2).toBeGreaterThanOrEqual(max);
   });
 
   it("on what counts as contact details in a circle post", () => {

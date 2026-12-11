@@ -21,9 +21,12 @@
   circles' pages, public circles' guides, public gatherings, published news
   and public brick stats. Everything else needs an account, as does listing
   profiles.
-- **Evaluation budget.** Firestore limits expressions and document lookups per
-  request. Large validations are wrapped in functions (`postCreateOk`,
-  `circlePostOkAs`) and lookups are kept minimal.
+- **Evaluation budget.** Firestore gives up after 1,000 expressions and
+  refuses the write, with an error that mentions the maximum only in its
+  details. Every value, operator, call and list item counts, and each `&&` or
+  `||` can count twice. Posts come closest (`postCreateOk` and what it calls:
+  up to about 930, for a poll in a circle with every limit on), so anything
+  added there needs trying on the emulator in that worst case.
 
 ## Data model
 
@@ -1044,7 +1047,7 @@ Saved isn't in the sidebar; `/saved` opens the profile's Saved tab.
 Circles have privacy (`public`, `private`, `hidden`), join approval and
 screening questions, age limits, and Admin Assist conditions (links, new
 accounts, contact details, minimum length, media, strikes, slow mode, banned
-words) that decline or hold posts. `circlePostOkAs` enforces them; the client
+words) that decline or hold posts. `circlePostOk` enforces them; the client
 mirrors them for messaging. Circles also have featured posts, topics, a
 community chat, guides with member progress, and a banner and photo. The
 owner changes those where they are: pointing at either outlines it and shows

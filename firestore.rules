@@ -75,18 +75,19 @@ service cloud.firestore {
     function isMyName(n) {
       return n == myProfile().username;
     }
-    function isMyDisplayName(n) {
-      return n == myProfile().username || n == myProfile().get('name', '');
-    }
     function isMyPhoto(u) {
       return u == myProfile().get('photoURL', '');
     }
     function authorIsMe(d) {
+      return authorIs(myProfile(), d);
+    }
+    // The same, with the writer's profile already looked up.
+    function authorIs(profile, d) {
       return verifiedContact()
         && d.authorId == request.auth.uid
-        && isMyName(d.authorName)
-        && isMyDisplayName(d.get('authorDisplayName', myProfile().username))
-        && isMyPhoto(d.get('authorPhoto', ''));
+        && d.authorName == profile.username
+        && d.get('authorDisplayName', profile.username) in [profile.username, profile.get('name', '')]
+        && d.get('authorPhoto', '') == profile.get('photoURL', '');
     }
     // Our own upload or a Google account photo; never an arbitrary URL (IP leak).
     function photoOk(u) {
@@ -109,7 +110,10 @@ service cloud.firestore {
     // week old, or no confirmed email or phone) is stamped fresh, and the
     // count's fresh twin moves with the count.
     function newAccount() {
-      return myProfile().get('createdAt', timestamp.value(0)) > request.time - duration.value(7, 'd');
+      return isNew(myProfile());
+    }
+    function isNew(profile) {
+      return profile.get('createdAt', timestamp.value(0)) > request.time - duration.value(7, 'd');
     }
     // A confirmed email (Google and Apple sign-ins come confirmed) or a phone
     // number. Needed to post, comment, message or follow.
@@ -187,7 +191,7 @@ service cloud.firestore {
 
     // Shared vocabularies (keep in sync with src/lib/interests.js)
     function interestIds() {
-      return ['music', 'sport', 'fitness', 'gaming', 'art', 'film', 'books', 'tech', 'science', 'food', 'travel', 'fashion', 'wellbeing', 'nature', 'animals', 'photography', 'comedy', 'learning', 'business', 'cars', 'podcasts', 'gardening', 'local'];
+      return 'music,sport,fitness,gaming,art,film,books,tech,science,food,travel,fashion,wellbeing,nature,animals,photography,comedy,learning,business,cars,podcasts,gardening,local'.split(',');
     }
     function newsTopicIds() {
       return ['world', 'local', 'politics', 'business', 'tech', 'science', 'health', 'environment', 'sport', 'culture'];
@@ -380,115 +384,112 @@ service cloud.firestore {
             && exists(/databases/$(database)/documents/groups/$(n.ref)/members/$(uid)));
     }
 
+    // Posts. Firestore allows 1,000 steps to check one write: every value,
+    // operator, call and list item is a step, and each && or || can be two. A
+    // post in a circle comes close, so: look up once what's needed more than
+    // once; write a long list as one string, split up; make a long run of
+    // checks a list that has to be all true; and make only the checks that
+    // kind of post needs.
+    function postCreateOk(d) {
+      let me = myProfile();
+      let place = d.get('location', '');
+      return authorIs(me, d)
+        && notSuspended()
+        && rateOkMs('post', 10000)
+        && [
+          d.createdAt == request.time,
+          // Links in a fresh post aren't clickable (lib/fresh.js). An account with
+          // no confirmed contact is fresh too, but can't post at all (authorIs).
+          d.get('fresh', false) == isNew(me),
+          [d.likeCount, d.commentCount, d.saveCount, d.sendCount, d.get('repostCount', 0),
+            d.get('viewCount', 0), d.get('completeCount', 0)].hasOnly([0]),
+          d.text is string, d.text.size() <= 5000,
+          d.title is string, d.title.size() <= 150,
+          d.alt is string, d.alt.size() <= 500,
+          place is string, place.size() <= 60,
+          validTopics(d.get('topics', [])),
+          d.get('duration', 0) is number, d.get('duration', 0) >= 0, d.get('duration', 0) <= 43200,
+          d.get('trailerStart', 0) is number, d.get('trailerStart', 0) >= 0,
+          // `graphic`: news, war or injury, shown behind a warning. `sensitive`:
+          // blocklisted words, allowed only when flagged (shown collapsed).
+          [d.get('aiGenerated', false), d.get('graphic', false), d.get('sensitive', false)].hasOnly([true, false]),
+          d.get('sensitive', false) == true || hateFree(d.text + ' ' + d.title + ' ' + d.alt + ' ' + place),
+          d.groupId == '' ? openPostOk(d, me) : circlePostOk(d, me),
+          d.kind == 'text' ? strandOk(d) : (d.kind == 'post' ? stillOk(d) : flickOk(d))
+        ].hasOnly([true]);
+    }
+    // Outside circles: for everyone (from adults with public accounts), or followers.
+    function openPostOk(d, me) {
+      return d.get('circleTopic', '') is string && d.get('circleTopic', '').size() <= 40
+        && (d.visibility == 'followers'
+            || (d.visibility == 'public' && isAdult() && me.get('isPrivate', false) != true));
+    }
+    function postKeysOk(d, others) {
+      return d.keys().hasOnly(('kind,authorId,authorName,authorDisplayName,authorPhoto,text,title,alt,mediaUrl,mediaPath,mediaType,groupId,visibility,duration,trailerStart,aiGenerated,topics,sensitive,graphic,circleTopic,likeCount,commentCount,saveCount,sendCount,repostCount,viewCount,completeCount,createdAt,location,fresh,' + others).split(','));
+    }
+    // Strands: up to 500 characters, with a GIF, a poll or a background
+    // (src/lib/strandCards.js).
+    function strandOk(d) {
+      return postKeysOk(d, 'card,gif,poll,pollVotes0,pollVotes1,pollVotes2,pollVotes3')
+        && [d.mediaUrl, d.mediaPath, d.get('mediaType', '')].hasOnly([''])
+        && d.text.size() <= 500 && (d.text.size() >= 1 || 'gif' in d)
+        && (!('card' in d) || d.card in ['violet', 'blue', 'teal', 'rose', 'orange', 'slate', 'none'])
+        && (!('gif' in d) || gifOk(d.gif))
+        && (!('poll' in d) || pollOk(d, d.poll.options));
+    }
+    // Polls: 2-4 short options, open at most a week, zero votes.
+    function pollOk(d, options) {
+      return [
+        d.poll.keys().hasOnly(['options', 'endsAt']),
+        options is list, options.size() >= 2, options.size() <= 4,
+        options[0] is string, options[0].size() <= 50,
+        options[1] is string, options[1].size() <= 50,
+        options.size() < 3 || (options[2] is string && options[2].size() <= 50),
+        options.size() < 4 || (options[3] is string && options[3].size() <= 50),
+        d.get('sensitive', false) == true || hateFree(options.join(' ')),
+        d.poll.endsAt is timestamp,
+        d.poll.endsAt > request.time,
+        d.poll.endsAt < request.time + duration.value(169, 'h'),
+        [d.pollVotes0, d.pollVotes1, d.pollVotes2, d.pollVotes3].hasOnly([0])
+      ].hasOnly([true]);
+    }
+    // Stills: one photo, or two to ten.
+    function stillOk(d) {
+      return postKeysOk(d, 'media') && mediaFieldsOk(d)
+        && (ownCloudPhoto(d.mediaUrl) || ownInlineImage(d.mediaUrl) || inStorage(d.mediaUrl))
+        && (!('media' in d) || (slidesOk(d.media) && d.media[0].url == d.mediaUrl));
+    }
+    // Flicks, with the frame shown before one plays.
+    function flickOk(d) {
+      return d.kind in ['short', 'video']
+        && postKeysOk(d, 'posterUrl') && mediaFieldsOk(d)
+        && (ownCloudMedia(d.mediaUrl, 'mp4|webm|mov') || inStorage(d.mediaUrl))
+        && (!('posterUrl' in d)
+            || (d.posterUrl is string && (ownCloudMedia(d.posterUrl, 'jpg|webp') || inStorage(d.posterUrl))));
+    }
+    function mediaFieldsOk(d) {
+      return d.get('mediaType', '') is string && d.get('mediaType', '').size() <= 100
+        && d.get('mediaPath', '') is string && d.get('mediaPath', '').size() <= 500;
+    }
+    function inStorage(url) {
+      return url.matches('^https://firebasestorage[.]googleapis[.]com/.*');
+    }
     // Carousel slides. The first gets the full check (it's the post's mediaUrl,
     // whose ownership is checked too); the rest only need an inline, Storage
-    // or own Cloudflare photo URL, never an external one. Every check counts against the per-write
-    // expression budget, which a full check per slide exceeded.
+    // or own Cloudflare photo URL, never an external one.
     function slideOk(m) {
       return m.keys().hasOnly(['url', 'alt', 'w', 'h'])
         && m.get('alt', '') is string && m.get('alt', '').size() <= 500
         && m.get('w', 0) is int && m.get('h', 0) is int;
     }
+    // Every URL is checked at once, as one string. A list of fewer than ten is
+    // repeated until there are ten, so none has to be asked about.
     function slidesOk(list) {
-      let re = '^(mesh-media:[A-Za-z0-9]{20}|https://firebasestorage[.]googleapis[.]com/.*|' + ownCloudPhotoRe() + ')$';
-      let n = list.size();
-      return n >= 2 && n <= 10 && slideOk(list[0])
-        && list[1].url.matches(re)
-        && (n < 3 || list[2].url.matches(re)) && (n < 4 || list[3].url.matches(re))
-        && (n < 5 || list[4].url.matches(re)) && (n < 6 || list[5].url.matches(re))
-        && (n < 7 || list[6].url.matches(re)) && (n < 8 || list[7].url.matches(re))
-        && (n < 9 || list[8].url.matches(re)) && (n < 10 || list[9].url.matches(re));
-    }
-
-    function postCreateOk(d, circleMod) {
-      return d.keys().hasOnly([
-            'kind', 'authorId', 'authorName', 'authorDisplayName', 'authorPhoto', 'text', 'title',
-            'alt', 'mediaUrl', 'mediaPath', 'mediaType', 'groupId', 'visibility',
-            'duration', 'trailerStart', 'aiGenerated', 'topics', 'poll', 'gif', 'sensitive', 'graphic', 'circleTopic',
-            'pollVotes0', 'pollVotes1', 'pollVotes2', 'pollVotes3',
-            'likeCount', 'commentCount', 'saveCount', 'sendCount', 'repostCount',
-            'viewCount', 'completeCount', 'createdAt', 'media', 'location', 'posterUrl', 'card', 'fresh'
-          ])
-          // Links in a fresh post aren't clickable (lib/fresh.js).
-          && freshOk(d)
-          // A short Strand's background (src/lib/strandCards.js).
-          && (!('card' in d) || (d.kind == 'text' && d.card in ['violet', 'blue', 'teal', 'rose', 'orange', 'slate', 'none']))
-          && validTopics(d.get('topics', []))
-          && (!('posterUrl' in d) || (d.kind in ['short', 'video'] && d.posterUrl is string
-              && (d.posterUrl.matches('^https://firebasestorage[.]googleapis[.]com/.*')
-                  || ownCloudMedia(d.posterUrl, 'jpg|webp'))))
-          && d.get('location', '') is string && d.get('location', '').size() <= 60
-          && (!('media' in d) || (d.kind == 'post' && slidesOk(d.media) && d.media[0].url == d.mediaUrl))
-          && d.get('circleTopic', '') is string && d.get('circleTopic', '').size() <= 40
-          && notSuspended()
-          && authorIsMe(d)
-          && d.createdAt == request.time
-          && rateOk('post', 10)
-          && d.get('viewCount', 0) == 0
-          && d.get('completeCount', 0) == 0
-          && d.get('mediaType', '') is string && d.get('mediaType', '').size() <= 100
-          && d.get('mediaPath', '') is string && d.get('mediaPath', '').size() <= 500
-          // Blocklisted terms are only allowed when flagged `sensitive` (rendered collapsed).
-          && d.get('sensitive', false) is bool
-          // Graphic content (news, war, injury) shows behind a warning.
-          && d.get('graphic', false) is bool
-          && (d.get('sensitive', false) == true
-              || (hateFree(d.text + ' ' + d.title + ' ' + d.alt + ' ' + d.get('location', ''))
-                  && (!('poll' in d) || hateFree(d.poll.options.join(' ')))))
-          // Polls: 2-4 short options, open at most a week, zero votes.
-          && (!('poll' in d)
-              || (d.kind == 'text'
-                  && d.poll.keys().hasOnly(['options', 'endsAt'])
-                  && d.poll.options is list
-                  && d.poll.options.size() >= 2
-                  && d.poll.options.size() <= 4
-                  && d.poll.options[0] is string && d.poll.options[0].size() <= 50
-                  && d.poll.options[1] is string && d.poll.options[1].size() <= 50
-                  && (d.poll.options.size() < 3 || (d.poll.options[2] is string && d.poll.options[2].size() <= 50))
-                  && (d.poll.options.size() < 4 || (d.poll.options[3] is string && d.poll.options[3].size() <= 50))
-                  && d.poll.endsAt is timestamp
-                  && d.poll.endsAt > request.time
-                  && d.poll.endsAt < request.time + duration.value(169, 'h')
-                  && d.pollVotes0 == 0 && d.pollVotes1 == 0
-                  && d.pollVotes2 == 0 && d.pollVotes3 == 0))
-          && (!('gif' in d) || (d.kind == 'text' && gifOk(d.gif)))
-          && d.authorId == request.auth.uid
-          && d.kind in ['post', 'text', 'short', 'video']
-          // Outside circles: public (adults with public accounts) or followers.
-          // Inside circles: decided by circlePostOkAs.
-          && ((d.groupId == ''
-                && (d.visibility == 'followers'
-                    || (d.visibility == 'public' && isAdult()
-                        && myProfile().get('isPrivate', false) != true)))
-              || (d.groupId != '' && circlePostOkAs(d, circleMod)))
-          && d.text is string
-          && d.text.size() <= 5000
-          && d.title is string
-          && d.title.size() <= 150
-          && d.alt is string
-          && d.alt.size() <= 500
-          && d.likeCount == 0
-          && d.commentCount == 0
-          && d.saveCount == 0
-          && d.sendCount == 0
-          && d.get('repostCount', 0) == 0
-          && d.get('duration', 0) is number
-          && d.get('duration', 0) >= 0
-          && d.get('duration', 0) <= 43200
-          && d.get('trailerStart', 0) is number
-          && d.get('trailerStart', 0) >= 0
-          && d.get('aiGenerated', false) is bool
-          // Strands: up to 500 chars, no uploaded media. Other kinds need a Storage
-          // URL, or an owned inline or Cloudflare photo for Stills.
-          && ((d.kind == 'text'
-                && d.mediaUrl == ''
-                && d.mediaPath == ''
-                && d.text.size() <= 500
-                && (d.text.size() >= 1 || 'gif' in d))
-              || (d.kind != 'text'
-                && d.mediaUrl.matches('^https://firebasestorage[.]googleapis[.]com/.*'))
-              || (d.kind in ['short', 'video'] && ownCloudMedia(d.mediaUrl, 'mp4|webm|mov'))
-              || (d.kind == 'post' && (ownCloudPhoto(d.mediaUrl) || ownInlineImage(d.mediaUrl))));
+      let l = list.concat(list).concat(list).concat(list).concat(list);
+      let re = '(mesh-media:[A-Za-z0-9]{20}|https://firebasestorage[.]googleapis[.]com/[!-~]*|' + ownCloudPhotoRe() + ')';
+      return list.size() >= 2 && list.size() <= 10 && slideOk(list[0])
+        && [l[0].url, l[1].url, l[2].url, l[3].url, l[4].url, l[5].url, l[6].url, l[7].url, l[8].url, l[9].url]
+             .join(' ').matches('^' + re + '( ' + re + '){9}$');
     }
 
     // Brick mode. locks/{uid} holds the user's own layer and, for linked
@@ -692,47 +693,46 @@ service cloud.firestore {
     }
 
     // Circle limits, mirrored client-side. Mods are exempt from posting limits
-    // but not banned words. Kept lean for the evaluation budget.
-    function circlePostOkAs(p, mod) {
+    // but not banned words.
+    function circlePostOk(p, me) {
       let g = circleOf(p.groupId);
-      let am = g.get('automod', {});
       let m = membershipIn(p.groupId);
+      let am = g.get('automod', {});
+      let said = (p.text + ' ' + p.title).lower();
+      let shown = g.privacy == 'public' ? 'public' : 'circle';
       return (m.get('mutedUntil', null) == null || m.mutedUntil < request.time)
-        && (mod || am.get('postingPermission', 'members') != 'admins')
-        && (mod || am.size() == 0 || memberPostOk(p, am, m))
-        && !(p.text + ' ' + p.title).lower().split('[^a-z0-9]+').hasAny(am.get('bannedWords', []))
+        && !said.split('[^a-z0-9]+').hasAny(am.get('bannedWords', []))
         && (p.get('circleTopic', '') == '' || p.circleTopic in g.get('topics', []))
-        && p.visibility == (!mod && am.size() > 0 && needsReview(p, am) ? 'pending' : (g.privacy == 'public' ? 'public' : 'circle'));
+        && (am.size() == 0 || m.role in ['owner', 'moderator']
+            ? p.visibility == shown
+            : am.get('postingPermission', 'members') != 'admins' && memberPostOk(p, am, m, me, said, shown));
     }
-    function linkActionOf(am) {
-      return am.get('linkAction', am.get('blockLinks', false) == true ? 'block' : 'allow');
-    }
-    function youngFor(am) {
+    // Admin Assist: some of members' posts are declined, and some held for
+    // review ('pending').
+    function memberPostOk(p, am, m, me, said, shown) {
+      let onLink = am.get('linkAction', am.get('blockLinks', false) == true ? 'block' : 'allow');
+      let link = onLink != 'allow' && said.matches('(?s).*(https?://|www[.]).*');
+      let onYoung = am.get('newAccountAction', 'decline');
       let days = am.get('newAccountDays', am.get('blockNewAccounts', false) == true ? 7 : 0);
-      return days > 0 && request.time < myProfile().createdAt + duration.value(days, 'd');
-    }
-    // Admin Assist: conditions that decline a post.
-    function memberPostOk(p, am, m) {
-      let words = (p.text + ' ' + p.title).lower();
-      return (linkActionOf(am) != 'block' || !words.matches('(?s).*(https?://|www[.]).*'))
-        && (am.get('newAccountAction', 'decline') != 'decline' || !youngFor(am))
+      let young = days > 0 && request.time < me.createdAt + duration.value(days, 'd');
+      return [
+        !(link && onLink == 'block'),
+        !(young && onYoung == 'decline'),
         // Contact details (phone, email, card numbers) when the circle blocks them.
-        && (am.get('blockContactInfo', false) != true
-            || !words.matches('(?s).*([a-z0-9._%+-]+@[a-z0-9-]+[.][a-z0-9.-]*[a-z]{2,}|[+]?([0-9][ ().-]{0,2}){9,}[0-9]).*'))
-        && (p.kind != 'text' || p.text.size() >= am.get('minLength', 0))
-        && (am.get('mediaAllowed', true) == true || p.kind == 'text')
-        && (am.get('declineRecentStrikes', false) != true
-            || m.get('lastStrikeAt', timestamp.value(0)) < request.time - duration.value(28, 'd'))
-        && (am.get('slowModeMinutes', 0) == 0
-            || (getAfter(/databases/$(database)/documents/groups/$(p.groupId)/members/$(request.auth.uid)).data.get('lastPostAt', null) == request.time
-                && m.get('lastPostAt', timestamp.value(0)) < request.time - duration.value(am.slowModeMinutes, 'm')));
-    }
-    // Admin Assist: conditions that hold a post for review.
-    function needsReview(p, am) {
-      return am.get('requirePostApproval', false) == true
-        || (linkActionOf(am) == 'hold' && (p.text + ' ' + p.title).lower().matches('(?s).*(https?://|www[.]).*'))
-        || (am.get('newAccountAction', 'decline') == 'hold' && youngFor(am))
-        || (am.get('holdNoPhoto', false) == true && myProfile().get('photoURL', '') == '');
+        am.get('blockContactInfo', false) != true
+          || !said.matches('(?s).*([a-z0-9._%+-]+@[a-z0-9-]+[.][a-z0-9.-]*[a-z]{2,}|[+]?([0-9][ ().-]{0,2}){9,}[0-9]).*'),
+        p.kind != 'text' || p.text.size() >= am.get('minLength', 0),
+        am.get('mediaAllowed', true) == true || p.kind == 'text',
+        am.get('declineRecentStrikes', false) != true
+          || m.get('lastStrikeAt', timestamp.value(0)) < request.time - duration.value(28, 'd'),
+        am.get('slowModeMinutes', 0) == 0
+          || (getAfter(/databases/$(database)/documents/groups/$(p.groupId)/members/$(request.auth.uid)).data.get('lastPostAt', null) == request.time
+              && m.get('lastPostAt', timestamp.value(0)) < request.time - duration.value(am.slowModeMinutes, 'm')),
+        p.visibility == ((link && onLink == 'hold')
+          || (young && onYoung == 'hold')
+          || am.get('requirePostApproval', false) == true
+          || (am.get('holdNoPhoto', false) == true && me.get('photoURL', '') == '') ? 'pending' : shown)
+      ].hasOnly([true]);
     }
 
     // Reports: one per (reporter, target); readable only by admins and moderators. Message and
@@ -1563,9 +1563,7 @@ service cloud.firestore {
               || (resource.data.visibility == 'circle' && isMemberOf(resource.data.groupId))
               || (resource.data.visibility == 'pending' && isModOf(resource.data.groupId)))
           && (resource.data.authorId == request.auth.uid || !lockedFor('')));
-      allow create: if signedIn()
-        && postCreateOk(request.resource.data,
-             request.resource.data.get('groupId', '') != '' && isModOf(request.resource.data.get('groupId', '')));
+      allow create: if signedIn() && postCreateOk(request.resource.data);
       allow update: if signedIn() && (
         // Authors edit non-circle posts (circle edits could bypass limits). Text
         // changes stamp editedAt and are rate-limited; visibility changes aren't.

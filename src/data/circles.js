@@ -117,7 +117,7 @@ export async function createGroup({ name, description, privacy = "public", ageLi
   return { id: refDoc.id, ...group, createdAt: Timestamp.now() };
 }
 
-// Mirrored in firestore.rules (circlePostOkAs). Admins and moderators are
+// Mirrored in firestore.rules (circlePostOk). Admins and moderators are
 // exempt from posting limits but not from banned words.
 export const AUTOMOD_DEFAULTS = {
   postingPermission: "members", // "members" | "admins": who can start a post
@@ -244,7 +244,7 @@ const youngAccount = (profile, days) => {
   return age >= 0 && age < days * 86400000;
 };
 
-// Client-side mirror of circlePostOkAs. Returns a user-facing reason, or null.
+// Client-side mirror of circlePostOk. Returns a user-facing reason, or null.
 export function screenPost(text, group, profile, membership, { kind = "text" } = {}) {
   const automod = effectiveAutomod(group);
   const body = String(text || "").toLowerCase();
