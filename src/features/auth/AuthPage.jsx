@@ -13,11 +13,12 @@ import { Eye, EyeOff, AlertTriangle, Check, ArrowLeft, Loader2 } from "lucide-re
 import { authPath, goBack, navigate } from "@/lib/router";
 import { LogoMark } from "@/components/ui/LogoMark";
 import { LATTICE } from "@/lib/covers";
+import CopyLinkButton from "@/components/ui/CopyLinkButton";
 import Dialog from "@/components/ui/Dialog";
 import Segmented from "@/components/ui/Segmented";
 import { APPLE_IN_APP, isNativeApp } from "@/lib/native";
 import { isThrowawayEmail } from "@/lib/safety/verified";
-import { isStandalone } from "@/lib/install";
+import { inAppBrowser, isStandalone, ownBrowser } from "@/lib/install";
 import { ageLockedUntil, lockAge, underSixteen, LOCK_DAYS } from "@/lib/safety/ageLock";
 import { BUSINESS } from "@/legal/business";
 import { BUILT } from "@/lib/built";
@@ -73,6 +74,7 @@ export default function AuthPage({ initialMode = "login", pendingUser: signedInU
   const [capsOn, setCapsOn] = useState(false);
   const [remember, setRemember] = useState(true);
   const [noStorage] = useState(storageBlocked);
+  const [otherApp] = useState(inAppBrowser);
   const [phone, setPhone] = useState("");
   const [smsCode, setSmsCode] = useState("");
   const [confirmation, setConfirmation] = useState(null);
@@ -219,19 +221,29 @@ export default function AuthPage({ initialMode = "login", pendingUser: signedInU
           {signup ? "Step 1 of 2: choose how you'll sign in." : "Log in to pick up where you left off."}
         </p>
 
-        <div className="space-y-2.5">
-          <button type="button" onClick={() => handleProvider(signInGoogle)} disabled={busy}
-            className={`${SOCIAL} border border-line-strong bg-white text-zinc-900 hover:bg-zinc-100`}>
-            <GoogleMark /> Continue with Google
-          </button>
-          {/* On the website, Apple sign-in waits for a Services ID in Firebase. */}
-          {APPLE_ON && (
-            <button type="button" onClick={() => handleProvider(signInApple)} disabled={busy}
-              className={`${SOCIAL} border border-line-strong bg-black text-white hover:bg-zinc-800`}>
-              <AppleMark /> Continue with Apple
+        {/* Google refuses to sign anyone in inside another app's browser. */}
+        {otherApp ? (
+          <div className="rounded-control border border-line bg-surface p-4">
+            <p className="text-callout text-fg-muted">
+              You&apos;re inside another app, where Google sign-in doesn&apos;t work. Use your email, or open this page in {ownBrowser()}.
+            </p>
+            <CopyLinkButton className="mt-3" />
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            <button type="button" onClick={() => handleProvider(signInGoogle)} disabled={busy}
+              className={`${SOCIAL} border border-line-strong bg-white text-zinc-900 hover:bg-zinc-100`}>
+              <GoogleMark /> Continue with Google
             </button>
-          )}
-        </div>
+            {/* On the website, Apple sign-in waits for a Services ID in Firebase. */}
+            {APPLE_ON && (
+              <button type="button" onClick={() => handleProvider(signInApple)} disabled={busy}
+                className={`${SOCIAL} border border-line-strong bg-black text-white hover:bg-zinc-800`}>
+                <AppleMark /> Continue with Apple
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="my-6 flex items-center gap-3 text-caption text-fg-subtle">
           <div className="h-px flex-1 bg-line" />

@@ -6,7 +6,7 @@ import { centreCrop, OUTPUT_LONG_SIDE } from "@/lib/camera/digicam";
 import { BLACK, holdBackground, waitForLight, waitForPicture } from "@/lib/camera/flashSync";
 import { stampText, STAMP_COLOR } from "@/lib/camera/stamp";
 import { encode, warmUpEncoder } from "@/lib/encode";
-import { isIOS } from "@/lib/install";
+import { inAppBrowser, isIOS, ownBrowser } from "@/lib/install";
 import { within } from "@/lib/within";
 import SevenSeg from "./SevenSeg";
 import { SHOTS_PER_PERSON, developLabel, takeShot, tsMillis } from "@/data";
@@ -15,6 +15,7 @@ import { shutterBuzz, shutterClick, startWhirr, wakeShutter } from "@/lib/camera
 import { useBackToClose } from "@/lib/hooks/useBackToClose";
 import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
 import Button from "@/components/ui/Button";
+import CopyLinkButton from "@/components/ui/CopyLinkButton";
 import { Spinner } from "@/components/ui/States";
 import { useToast } from "@/components/ui/toast-context";
 
@@ -119,6 +120,7 @@ export default function RollCamera({ roll, used, onClose }) {
   }, []);
   const left = Math.max(0, SHOTS_PER_PERSON - used);
   const mirrored = facing === "user";
+  const [otherApp] = useState(inAppBrowser);
   const { turn, w: screenW, h: screenH } = useTurn();
 
   const { videoRef, streamRef, status, problem, cameras, retry, frameReady } = useCamera({ facing, size: SIZE });
@@ -473,13 +475,16 @@ export default function RollCamera({ roll, used, onClose }) {
     {(status === "denied" || status === "unavailable") && (
       <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-8 text-center">
         <CameraOff size={32} aria-hidden="true" className="text-white/70" />
-        <p className="text-title-3">{status === "denied" ? "Camera access is off" : "No camera here"}</p>
+        <p className="text-title-3">{otherApp ? "The camera won't open in here" : status === "denied" ? "Camera access is off" : "No camera here"}</p>
         <p className="max-w-xs text-callout text-white/70">
-          {status === "denied"
+          {otherApp
+            ? `You're inside another app. Copy the link and open it in ${ownBrowser()}.`
+            : status === "denied"
             ? "Rolls only use the camera, so allow camera access for Mesh in your browser's settings, then try again."
             : "Rolls only take photos with the camera, and this device or browser can't open one."}
         </p>
         {problem && <p className="text-caption text-white/50">Code: {problem}</p>}
+        {otherApp && <CopyLinkButton variant="primary" />}
         <Button onClick={retry}>Try again</Button>
       </div>
     )}

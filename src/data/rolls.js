@@ -288,6 +288,6 @@ export async function startGatheringRoll(event) {
     developAt: nextDevelopAt(Math.max(Date.now(), tsMillis(event.startsAt))),
     gatheringId: event.id,
   });
-  await updateDoc(doc(db, "events", event.id), { rollId: roll.id });
+  await soon(updateDoc(doc(db, "events", event.id), { rollId: roll.id }));
   return roll;
 }

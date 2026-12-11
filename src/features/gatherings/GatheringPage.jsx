@@ -360,7 +360,8 @@ function Discussion({ event, status }) {
 // The gathering's roll: the host starts it; everyone who can see the gathering can join.
 function GatheringRoll({ event, isHost, onStarted }) {
   const toast = useToast();
-  const [roll, setRoll] = useState(null);
+  // Undefined until it's known, and null if it's been deleted.
+  const [roll, setRoll] = useState(undefined);
   const [busy, setBusy] = useState(false);
   const [now] = useState(() => Date.now());
   useEffect(() => {
@@ -389,16 +390,17 @@ function GatheringRoll({ event, isHost, onStarted }) {
       </div>
     );
   }
-  if (!roll) return null;
+  if (roll === null) return null;
   const developed = isDeveloped(roll, now);
   return (
-    <button type="button" onClick={() => navigate(`/rolls/${roll.id}`)}
+    <button type="button" onClick={() => navigate(`/rolls/${event.rollId}`)}
       className="press mt-4 flex w-full items-center gap-3 rounded-card bg-[#111114] p-4 text-left text-white">
       <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#ff9b2f] text-black"><Aperture size={22} aria-hidden="true" /></span>
       <span className="min-w-0 flex-1">
         <span className="block text-callout font-semibold">{developed ? "The roll has developed" : "There's a roll for this"}</span>
         <span className="block text-caption text-white/70">
-          {developed ? `${roll.photoCount || 0} shots from the night` : `${roll.photoCount || 0} shots so far · develops ${developLabel(tsMillis(roll.developAt))}`}
+          {!roll ? "A shared camera for everyone coming"
+            : developed ? `${roll.photoCount || 0} shots from the night` : `${roll.photoCount || 0} shots so far · develops ${developLabel(tsMillis(roll.developAt))}`}
         </span>
       </span>
       <ChevronRight size={18} className="shrink-0 text-white/60" aria-hidden="true" />

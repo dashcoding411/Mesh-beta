@@ -62,8 +62,13 @@ const writeGone = (ids: string[]) => {
   try { localStorage.setItem(GONE_KEY, JSON.stringify(ids.slice(-100))); } catch { /* storage blocked */ }
 };
 
-/** `places` in the order to try them; `patience` is how long one has to answer, and `rest` how long one that didn't is left alone. */
-export function createVault(places: Place[], { patience = 3000, rest = 120_000 } = {}) {
+/**
+ * `places` in the order to try them. `patience` is how long one has to
+ * answer, and `rest` how long one that didn't is left alone. Someone's
+ * waiting on the camera while a shot's being kept, so after `hurry` the next
+ * place is asked as well.
+ */
+export function createVault(places: Place[], { patience = 3000, rest = 120_000, hurry = 400 } = {}) {
   const resting = new Map<Place, number>();
   const gone = new Set(readGone());
 
@@ -78,16 +83,27 @@ export function createVault(places: Place[], { patience = 3000, rest = 120_000 }
 
   return {
     /** Keeps a shot. Resolves to whether it would survive Mesh being closed. */
-    async keep(shot: Shot, parts: Parts): Promise<boolean> {
-      for (const place of places) {
-        try {
-          await ask(place, () => place.put(shot, parts));
-        } catch {
-          continue;
-        }
-        return place.lasting;
-      }
-      throw new Error("There's nowhere on this device to keep that photo.");
+    keep(shot: Shot, parts: Parts): Promise<boolean> {
+      return new Promise((resolve, reject) => {
+        const left = [...places];
+        let trying = 0;
+        let kept = false;
+        const tryNext = () => {
+          const place = left.shift();
+          if (!place) return reject(new Error("There's nowhere on this device to keep that photo."));
+          trying += 1;
+          // (Not one that wouldn't last, though, while one that would may yet answer.)
+          const slow = setTimeout(() => { if (left[0]?.lasting) tryNext(); }, hurry);
+          ask(place, () => place.put(shot, parts)).finally(() => clearTimeout(slow)).then(() => {
+            kept = true;
+            resolve(place.lasting);
+          }, () => {
+            trying -= 1;
+            if (!kept && (!trying || left[0]?.lasting)) tryNext();
+          });
+        };
+        tryNext();
+      });
     },
 
     /**

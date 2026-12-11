@@ -33,6 +33,23 @@ export function isStandalone() {
   return window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone === true;
 }
 
+// Apps that open links in a browser of their own. Most say so by name; the
+// rest say "wv" on Android, and on an iPhone leave out "Safari".
+const OTHER_APP = /Instagram|FBAN|FBAV|FB_IAB|Messenger|Snapchat|TikTok|musical_ly|BytedanceWebview|LinkedInApp|Twitter|Line\/|; wv\)/i;
+
+/**
+ * Whether this is another app's own browser, where a link tapped in that app
+ * opens. It has its own sign-in, Google won't sign anyone in there, and it
+ * may not let a website use the camera.
+ */
+export function inAppBrowser() {
+  if (typeof navigator === "undefined" || isStandalone()) return false;
+  return OTHER_APP.test(navigator.userAgent) || (isIOS() && !/Safari\//.test(navigator.userAgent));
+}
+
+/** The browser to open Mesh in instead. */
+export const ownBrowser = () => (isIOS() ? "Safari" : "Chrome");
+
 /** "installed" | "prompt" (the browser can install it) | "ios" (show Share-menu steps) | "unavailable". */
 export function installState() {
   if (isStandalone()) return "installed";

@@ -68,7 +68,7 @@ async function file(shot) {
   puzzles.delete(shot.id);
 }
 
-const puzzles = new Map(); // shot -> times it was refused for no reason we could find
+const puzzles = new Map(); // shot id -> times it's been refused for no reason we could find
 
 /** Why the rules wouldn't take a photo: null if it's in the roll already. */
 async function whyRefused({ id, uid, rollId }) {
@@ -83,9 +83,10 @@ async function whyRefused({ id, uid, rollId }) {
   if (Date.now() > tsMillis(roll.developAt) + DAYS_TO_SAVE * 86_400_000) return new Refused(`"${roll.title}" developed more than ${DAYS_TO_SAVE} days ago.`);
   const used = await ifAllowed(getDocFromServer(doc(db, "rolls", rollId, "shots", uid)));
   if ((used?.data()?.count || 0) >= SHOTS_PER_PERSON) return new Refused(`You'd already used your ${SHOTS_PER_PERSON} shots on "${roll.title}".`);
+  // It may be taken yet, so it's kept, and before long tried less often.
   const tries = (puzzles.get(id) || 0) + 1;
   puzzles.set(id, tries);
-  return tries < 5 ? new Error("The photo was refused.") : new Refused(`Mesh couldn't add it to "${roll.title}".`);
+  return Object.assign(new Error(`Mesh couldn't add a photo to "${roll.title}".`), { retryable: tries < 5 });
 }
 
 const refusalListeners = new Set();

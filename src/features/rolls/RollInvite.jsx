@@ -1,35 +1,27 @@
 import { useEffect, useState } from "react";
-import { Aperture, Copy, Lock } from "lucide-react";
+import { Aperture, Lock } from "lucide-react";
 import { developLabel, isDeveloped, isMember, joinRoll, MAX_MEMBERS, me, SHOTS_PER_PERSON, tsMillis } from "@/data";
 import Button from "@/components/ui/Button";
+import CopyLinkButton from "@/components/ui/CopyLinkButton";
 import { useToast } from "@/components/ui/toast-context";
-import { isIOS, isStandalone } from "@/lib/install";
-import { siteOrigin } from "@/lib/native";
+import { inAppBrowser, isIOS, isStandalone } from "@/lib/install";
 import { authPath, navigate } from "@/lib/router";
 import { noteJoining } from "./joining";
 import RollFrame from "./RollFrame";
 import SevenSeg from "./SevenSeg";
 
-// Apps that open links in their own browser, which keeps its own sign-in.
-const IN_APP_BROWSER = /Instagram|FBAN|FBAV|FB_IAB|Messenger|Snapchat|TikTok|musical_ly|BytedanceWebview|LinkedInApp|Twitter|Line\//i;
-
 /** An invite opened by someone who isn't signed in. */
 export function GuestInvite({ rollId }) {
-  const toast = useToast();
   // What they'll want next, so it opens at a tap.
   useEffect(() => { import("@/features/auth/AuthPage").catch(() => {}); }, []);
   // Links never open in Mesh on an iPhone's home screen (M.A.T.H): they open
   // in Safari, or inside the app they were tapped in, each signed in (or not)
   // on its own. So someone already on Mesh can land here signed out.
-  const why = IN_APP_BROWSER.test(navigator.userAgent)
+  const why = inAppBrowser()
     ? "This link opened inside another app's browser, which doesn't know you're signed in to Mesh. Copy the link and open it in Mesh, or in Safari or Chrome where you're signed in."
     : isIOS() && !isStandalone()
       ? "Links open in Safari, which signs in separately from Mesh on your home screen. Open Mesh from your home screen and tap Scan QR code in Rolls, or copy this link and tap Paste link there. Or log in here."
       : "You're not signed in on this browser. Log in, or copy the link and open it where you use Mesh.";
-  const copy = async () => {
-    try { await navigator.clipboard.writeText(siteOrigin() + window.location.pathname); toast({ title: "Link copied" }); }
-    catch { toast({ tone: "error", title: "Couldn't copy", body: "Copy it from the address bar instead." }); }
-  };
   const signIn = (how) => {
     noteJoining(rollId);
     navigate(authPath(how));
@@ -49,7 +41,7 @@ export function GuestInvite({ rollId }) {
         <section aria-labelledby="have-mesh" className="mx-auto mt-8 max-w-md rounded-card border border-line bg-surface p-4 text-left">
           <h2 id="have-mesh" className="text-callout font-semibold">Already on Mesh?</h2>
           <p className="mt-1 text-callout text-fg-muted">{why}</p>
-          <Button className="mt-3" icon={Copy} onClick={copy}>Copy invite link</Button>
+          <CopyLinkButton className="mt-3">Copy invite link</CopyLinkButton>
         </section>
       </div>
     </RollFrame>

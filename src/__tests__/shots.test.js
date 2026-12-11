@@ -51,6 +51,31 @@ describe("where unsaved shots are kept", () => {
     expect(await risky).toBe(false);
   });
 
+  it("doesn't leave someone waiting on a place that's slow", async () => {
+    const vault = createVault([hung(), lastingPlace(), inMemory()], { patience: 3000, hurry: 400 });
+    const kept = vault.keep(shot("a"), { frame: bytes(1) });
+    await settle(400);
+    expect(await kept).toBe(true);
+    await settle(5000); // and the slow one giving up later changes nothing
+    expect((await vault.list()).shots).toMatchObject([{ id: "a" }]);
+  });
+
+  it("waits for a slow place rather than use one that won't last", async () => {
+    const slow = lastingPlace();
+    const { put } = slow;
+    slow.put = async (...args) => { await new Promise((r) => setTimeout(r, 2000)); return put(...args); };
+    const vault = createVault([hung(), slow, inMemory()], { patience: 3000, hurry: 400 });
+    const kept = vault.keep(shot("a"), { frame: bytes(1) });
+    await settle(2400);
+    expect(await kept).toBe(true);
+    expect(await slow.list()).toHaveLength(1);
+  });
+
+  it("says when there's nowhere to keep it", async () => {
+    const full = { ...lastingPlace(), put: async () => { throw new Error("QuotaExceededError"); } };
+    await expect(createVault([full, full]).keep(shot("a"), { frame: bytes(1) })).rejects.toThrow("nowhere");
+  });
+
   it("uses a full phone's next place, and lists each shot once, as far along as it got", async () => {
     const first = lastingPlace();
     const second = lastingPlace();
