@@ -155,6 +155,12 @@ export const onUnsavedShots = saver.subscribe;
 export const forgetShots = (match) => saver.forget(match);
 
 const MONTH = 30 * 86_400_000;
+const usedKey = (rollId) => `shots:${me()}:${rollId}`;
+
+/** Someone starting or joining a roll has used none of theirs, so they can shoot without waiting to be told so. */
+export function noneUsedYet(rollId) {
+  if (readSnapshot(usedKey(rollId), MONTH) === null) saveSnapshot(usedKey(rollId), 0);
+}
 
 /**
  * How many of your 27 you've used on a roll, counting every shot on this
@@ -162,7 +168,7 @@ const MONTH = 30 * 86_400_000;
  * with what it was last time, so there's no waiting for signal to shoot.
  */
 export function listenMyShots(rollId, listener, onError) {
-  const kept = `shots:${me()}:${rollId}`;
+  const kept = usedKey(rollId);
   let count = readSnapshot(kept, MONTH);
   let certain = false;
   const report = () => {

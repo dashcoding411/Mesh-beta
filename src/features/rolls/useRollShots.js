@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { listenMyShots, onUnsavedShots, unsavedShots } from "@/data";
 
 const SLOW_MS = 8000;
@@ -11,7 +11,8 @@ export function useShotsUsed(rollId) {
   const [used, setUsed] = useState(null);
   const [slow, setSlow] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
+  // Before anything's drawn, as it's usually known already.
+  useLayoutEffect(() => {
     const timer = setTimeout(() => setSlow(true), SLOW_MS);
     const stop = listenMyShots(rollId, (n) => { clearTimeout(timer); setSlow(false); setUsed(n); }, () => setSlow(true));
     return () => { clearTimeout(timer); stop(); };

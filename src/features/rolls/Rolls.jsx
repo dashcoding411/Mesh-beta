@@ -17,7 +17,7 @@ import { ErrorState, Skeleton } from "@/components/ui/States";
 import { stampText, STAMP_COLOR } from "@/lib/camera/stamp";
 import SevenSeg from "./SevenSeg";
 import HelpLink from "@/components/ui/HelpLink";
-import { refreshMyRolls, rememberedRolls } from "./myRolls";
+import { refreshMyRolls, rememberedRolls, rememberRoll } from "./myRolls";
 import RollPage from "./RollPage";
 import RollScanner from "./RollScanner";
 
@@ -122,7 +122,7 @@ function RollsHome() {
           )}
         </div>
       </div>
-      {creating && <NewRollDialog onClose={() => setCreating(false)} onCreated={(r) => { setCreating(false); navigate(`/rolls/${r.id}?invite=1`); }} />}
+      {creating && <NewRollDialog onClose={() => setCreating(false)} onCreated={(r) => { rememberRoll(r); setCreating(false); navigate(`/rolls/${r.id}?invite=1`); }} />}
     </>
   );
 }

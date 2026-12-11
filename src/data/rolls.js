@@ -9,7 +9,7 @@ import {
 import { db } from "@/firebase";
 import { me, snapToList, tsMillis } from "./core.js";
 import { myProfile } from "./users.js";
-import { forgetShots, removeShotFiles, SHOTS_PER_PERSON } from "./rollShots.js";
+import { forgetShots, noneUsedYet, removeShotFiles, SHOTS_PER_PERSON } from "./rollShots.js";
 import { dataUrlBlob, fetchInline, isInline } from "@/lib/media";
 import { forget, pushRollDeveloped, remind } from "@/lib/push.js";
 import { siteOrigin } from "@/lib/native.js";
@@ -115,6 +115,7 @@ export async function createRoll({ title, developAt, gatheringId = "", film = "c
   }
   const { roll, saved } = starting;
   await soon(saved);
+  noneUsedYet(roll.id);
   remind("roll", roll.id).catch(() => {});
   return roll;
 }
@@ -139,6 +140,7 @@ export function sortRolls(list, now = Date.now()) {
 }
 
 export async function joinRoll(roll) {
+  noneUsedYet(roll.id);
   await soon(updateDoc(rollRef(roll.id), { members: arrayUnion(me()) }));
   remind("roll", roll.id).catch(() => {});
 }
