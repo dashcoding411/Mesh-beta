@@ -94,6 +94,12 @@ describe("app and security rules agree", () => {
     expect(copies * 2).toBeGreaterThanOrEqual(max);
   });
 
+  // Others only get a warning when the rules are deployed, then refuse whatever asks for them.
+  it("and the rules only use the maths Firestore has", () => {
+    const has = ["abs", "ceil", "floor", "isInfinite", "isNaN", "pow", "round", "sqrt"];
+    for (const [, name] of rules.matchAll(/\bmath\.(\w+)\(/g)) expect(has).toContain(name);
+  });
+
   it("on what counts as contact details in a circle post", () => {
     const circles = readFileSync(new URL("../data/circles.js", import.meta.url), "utf8");
     expect(circles).toContain("(\\d[ ().-]{0,2}){9,}\\d");

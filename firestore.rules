@@ -1339,8 +1339,8 @@ service cloud.firestore {
       // never more than five minutes (a day's first write too). Adding more only
       // locks the account sooner; the floor (never less than before) matters.
       function stepMax() {
-        return resource == null ? 300
-          : math.min(300, (request.time.toMillis() - resource.data.at.toMillis()) / 1000 + 5);
+        let gap = resource == null ? 300 : (request.time.toMillis() - resource.data.at.toMillis()) / 1000 + 5;
+        return gap < 300 ? gap : 300;
       }
       function stepOk(k) {
         return incomingData().get(k, 0) is int
