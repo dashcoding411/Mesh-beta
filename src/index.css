@@ -256,6 +256,8 @@ body {
 .anim-sheet { animation: mesh-sheet-up 320ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 .anim-drawer { animation: mesh-drawer-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 .anim-toast { animation: mesh-toast-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+/* A camera's shutter is where messages go, so with one open they're at the top. */
+body:has(> [data-messages="top"]) > .messages { top: calc(env(safe-area-inset-top) + 72px); bottom: auto; }
 .anim-banner { animation: mesh-banner-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 /* A roll camera shot (components/rolls/RollCamera.jsx): blades snap shut and
    open, the focus brackets lock green, and "TAKEN" shows, then fades. */

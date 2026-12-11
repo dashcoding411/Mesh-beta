@@ -223,7 +223,7 @@ export default function Camera({ onClose, onDone, onLibrary, onCapture, actions,
   const ring = recording ? Math.min(1, elapsed / MAX_VIDEO_S) : 0;
 
   return createPortal(
-    <div ref={trap} role="dialog" aria-modal="true" aria-label={title} className="fixed inset-0 z-[55] flex flex-col bg-black text-white anim-fade">
+    <div ref={trap} role="dialog" aria-modal="true" aria-label={title} data-messages="top" className="fixed inset-0 z-[55] flex flex-col bg-black text-white anim-fade">
       {/* The viewfinder fills the screen (a tall frame on computers); controls float over it. */}
       <div ref={boxRef} className="relative mx-auto h-full w-full overflow-hidden md:aspect-[9/16] md:w-auto">
         {shot ? (

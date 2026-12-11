@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cameraSupported, openStream } from "@/lib/camera/cameras";
+import { within } from "@/lib/within";
 
 /**
  * A live camera for a viewfinder <video> (`videoRef`), made to hold up on
@@ -9,8 +10,8 @@ import { cameraSupported, openStream } from "@/lib/camera/cameras";
  * - if the phone ends the camera (another app took it, or Mesh went to the
  *   background), it starts again when Mesh is back on screen;
  * - `frameReady()`, called first thing in a shutter tap, restarts a stalled
- *   preview (a tap may start playback when nothing else can) and waits
- *   briefly for a picture, so a shot is never taken from an empty frame;
+ *   preview and waits briefly for a picture, so a shot is never taken from an
+ *   empty frame;
  * - a picture that stops moving while Mesh is on screen (the phone paused
  *   the camera, or it froze) is played again, and if that doesn't bring it
  *   back, the camera is opened again (see the watchdog below).
@@ -122,7 +123,8 @@ export function useCamera({ facing, audio = false, size = null, active = true })
   const frameReady = useCallback(async () => {
     const el = videoRef.current;
     if (!el) return false;
-    if (el.paused) await el.play().catch(() => {});
+    // Playing waits for a picture, so for ever if there isn't one.
+    if (el.paused) await within(1500, el.play()).catch(() => {});
     if (el.videoWidth && el.readyState >= 2) return true;
     await new Promise((resolve) => {
       const done = () => { el.removeEventListener("loadeddata", done); resolve(); };

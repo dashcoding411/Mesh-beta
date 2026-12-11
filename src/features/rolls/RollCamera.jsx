@@ -6,6 +6,8 @@ import { centreCrop, OUTPUT_LONG_SIDE } from "@/lib/camera/digicam";
 import { BLACK, holdBackground, waitForLight, waitForPicture } from "@/lib/camera/flashSync";
 import { stampText, STAMP_COLOR } from "@/lib/camera/stamp";
 import { encode, warmUpEncoder } from "@/lib/encode";
+import { isIOS } from "@/lib/install";
+import { within } from "@/lib/within";
 import SevenSeg from "./SevenSeg";
 import { SHOTS_PER_PERSON, developLabel, takeShot, tsMillis } from "@/data";
 import { holdReload } from "@/app/reload";
@@ -76,9 +78,12 @@ const SPIN_UP_MS = 300;
 const EASE = 0.06; // within this much of where it's going, it slows
 const COAST = 0.04; // how far it runs on after letting go
 const FRAME_QUALITY = 0.95;
+const CLICK_AFTER_MS = 700; // how soon after a press the click it makes can come
 const FACING_KEY = "mesh:camera-facing";
 const FLASH_KEY = "mesh:roll-flash";
 const SOUND_KEY = "mesh:roll-sound";
+// Nothing here zooms, scrolls or selects text under a firm press.
+const PRESSABLE = { containerType: "size", touchAction: "none", WebkitTouchCallout: "none" };
 const read = (k, fallback) => { try { return localStorage.getItem(k) || fallback; } catch { return fallback; } };
 // Said once a visit: the back camera's flash isn't available in this
 // browser, and that this phone won't keep photos once Mesh is closed.
@@ -102,6 +107,7 @@ export default function RollCamera({ roll, used, onClose }) {
   const [kept, setKept] = useState(0); // of those, how many are safely on the phone: TAKEN
   const [busy, setBusy] = useState(false); // taking one
   const shutterRef = useRef(null);
+  const pressedAt = useRef(-Infinity); // when the shutter was last touched
   const trap = useFocusTrap();
   useBackToClose(onClose);
   // Mesh doesn't reload itself into a new version with the camera open.
@@ -271,11 +277,15 @@ export default function RollCamera({ roll, used, onClose }) {
   const torch = async (on) => {
     const track = streamRef.current?.getVideoTracks()[0];
     if (!track?.getCapabilities?.().torch) return false;
+    const { advanced: _old, ...kept } = track.getConstraints?.() || {};
+    const set = (torch) => track.applyConstraints({ ...kept, advanced: [{ torch }] });
     try {
-      const { advanced: _old, ...kept } = track.getConstraints?.() || {};
-      await track.applyConstraints({ ...kept, advanced: [{ torch: on }] });
+      await within(1500, set(on));
       return true;
-    } catch { return false; }
+    } catch {
+      if (on) set(false).catch(() => {}); // in case it's only slow
+      return false;
+    }
   };
   // How bright the picture is right now (0 to 255): the average of a tiny
   // copy of the frame, for timing a shot to its flash (lib/camera/flashSync.js).
@@ -319,10 +329,9 @@ export default function RollCamera({ roll, used, onClose }) {
 
   const shoot = async () => {
     if (status !== "live" || busy || left <= 0) return;
-    // First, inside the tap: a stalled preview can only be restarted from one.
     const ready = frameReady();
     setBusy(true);
-    shutterBuzz();
+    if (!isIOS()) shutterBuzz();
     if (sound) wakeShutter();
     let frame = null;
     let lit = false;
@@ -358,7 +367,7 @@ export default function RollCamera({ roll, used, onClose }) {
           await waitForLight({ before, ...wait, maxMs: 1000 });
         } else if (!toldNoTorch) {
           toldNoTorch = true;
-          toast({ title: "No flash in this browser", body: "It doesn't let Mesh use this phone's flash, so shots use the light that's there. Selfies still get the screen's flash." });
+          toast({ tone: "info", title: "No flash in this browser", body: "Shots use the light that's there. Selfies still get the screen's flash." });
         }
       }
       // A black picture (the camera only just back, or nothing to see) gets a
@@ -386,6 +395,28 @@ export default function RollCamera({ roll, used, onClose }) {
       if (frame) frame.width = frame.height = 0;
       setBusy(false);
     }
+  };
+
+  // A photo's taken as the finger goes down, like a real shutter. Phones
+  // don't count a press as a click if it's held for half a second, slides a
+  // little, or comes with another finger on the screen, so waiting for the
+  // click would miss those. The click is still needed for what browsers only
+  // allow in one: sound, an iPhone's buzz, and playing a stalled preview. One
+  // with no press before it, from a keyboard or screen reader, takes a photo.
+  const shutter = {
+    onPointerDown: (e) => {
+      if (e.button) return;
+      pressedAt.current = e.timeStamp;
+      shoot();
+    },
+    onPointerUp: (e) => { pressedAt.current = e.timeStamp; },
+    onClick: (e) => {
+      if (isIOS()) shutterBuzz();
+      if (sound) wakeShutter();
+      if (e.timeStamp - pressedAt.current > CLICK_AFTER_MS) shoot();
+      else if (videoRef.current?.paused) videoRef.current.play().catch(() => {});
+    },
+    onContextMenu: (e) => e.preventDefault(),
   };
 
   const today = stampText(new Date());
@@ -418,7 +449,7 @@ export default function RollCamera({ roll, used, onClose }) {
     </div>
   );
   const shutterButton = (
-    <button ref={shutterRef} type="button" onClick={shoot} disabled={status !== "live" || left <= 0}
+    <button ref={shutterRef} type="button" {...shutter} disabled={status !== "live" || left <= 0}
       aria-label={left > 0 ? `Take a photo, ${left} left` : "No shots left"} aria-busy={busy || undefined}
       className="press relative h-[76px] w-[76px] justify-self-center rounded-full border-[5px] border-white disabled:opacity-40">
       <span className={`absolute inset-[5px] rounded-full bg-white transition-transform ${busy ? "scale-90" : ""}`} aria-hidden="true" />
@@ -510,14 +541,14 @@ export default function RollCamera({ roll, used, onClose }) {
   );
 
   return createPortal(
-    <div ref={trap} role="dialog" aria-modal="true" aria-label={`Roll camera: ${roll.title}`} {...onKey}
+    <div ref={trap} role="dialog" aria-modal="true" aria-label={`Roll camera: ${roll.title}`} data-messages="top" {...onKey}
       style={turn ? {
-        containerType: "size", left: "50%", top: "50%", width: `${screenH}px`, height: `${screenW}px`,
+        ...PRESSABLE, left: "50%", top: "50%", width: `${screenH}px`, height: `${screenW}px`,
         transform: `translate(-50%, -50%) rotate(${-turn}deg)`,
         paddingTop: "max(env(safe-area-inset-left), env(safe-area-inset-right))",
         paddingBottom: "max(env(safe-area-inset-left), env(safe-area-inset-right))",
-      } : { containerType: "size" }}
-      className={`fixed z-[55] flex flex-col items-center justify-center bg-[#0b0b0d] text-white anim-fade ${turn ? "" : "inset-0"}`}>
+      } : PRESSABLE}
+      className={`fixed z-[55] flex select-none flex-col items-center justify-center bg-[#0b0b0d] text-white anim-fade ${turn ? "" : "inset-0"}`}>
       <div className="flex w-full max-w-[min(100cqw,calc((100cqh-190px)*0.75))] items-center justify-between px-3 pt-safe">
         {closeButton}
         <div className="min-w-0 flex-1 px-2 text-center">
