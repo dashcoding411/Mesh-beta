@@ -129,9 +129,14 @@ function inflate(skin, w, h) {
   let up = null;
   for (const { on, w: a, h: b } of levels) {
     const z = up ? enlarge(up.z, up.w, up.h, a, b).map((v) => v * 4) : new Float32Array(a * b);
-    for (let pass = 0; pass < 24; pass++) for (let odd = 0; odd < 2; odd++) for (let y = 1; y < b - 1; y++) for (let x = 1 + ((y + odd) & 1); x < a - 1; x += 2) {
-      const i = y * a + x;
-      z[i] = on[i] > 0.5 ? (z[i - 1] + z[i + 1] + z[i - a] + z[i + a] + 3) / 4 : 0;
+    for (let pass = 0; pass < 24; pass++) {
+      for (let odd = 0; odd < 2; odd++) for (let y = 1; y < b - 1; y++) for (let x = 1 + ((y + odd) & 1); x < a - 1; x += 2) {
+        const i = y * a + x;
+        z[i] = on[i] > 0.5 ? (z[i - 1] + z[i + 1] + z[i - a] + z[i + a] + 3) / 4 : 0;
+      }
+      // A leg cut off by the edge of the photo doesn't end there.
+      for (let x = 0; x < a; x++) { z[x] = z[a + x]; z[(b - 1) * a + x] = z[(b - 2) * a + x]; }
+      for (let y = 0; y < b; y++) { z[y * a] = z[y * a + 1]; z[y * a + a - 1] = z[y * a + a - 2]; }
     }
     up = { z, w: a, h: b };
   }
