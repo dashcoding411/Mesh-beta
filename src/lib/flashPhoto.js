@@ -6,7 +6,7 @@
 // Android, and Safari and the iPhone app from iOS 18.4. Anywhere else this
 // gives back null, and the camera uses the torch instead.
 
-import { blur } from "./filmLook";
+import { blur } from "./filters";
 
 const WAIT = 4500; // a phone meters, fires and saves in a second or two
 const LONG_SIDE = 2048; // as much as a Rolls photo keeps

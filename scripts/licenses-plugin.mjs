@@ -1,6 +1,7 @@
 // Build step: writes licenses.txt, the name, version, licence and licence
 // text of every open-source package that ends up in the app's bundle, as
-// their licences (MIT, ISC, Apache and so on) ask.
+// their licences (MIT, ISC, Apache and so on) ask, and the notice for the
+// model the Rolls flash uses.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -51,6 +52,9 @@ export default function licenses() {
           p.text || "(No licence file was included in the package; see its licence field above.)",
           "",
         ].join("\n")),
+        "-".repeat(72),
+        readFileSync(new URL("../src/assets/people/NOTICE.txt", import.meta.url), "utf8").trim(),
+        "",
       ].join("\n");
       this.emitFile({ type: "asset", fileName: "licenses.txt", source: body });
     },

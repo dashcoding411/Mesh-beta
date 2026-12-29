@@ -1,0 +1,9 @@
+The Rolls flash traces the outline of people with this model, which runs on your
+device. Your photo isn't sent anywhere for it.
+
+MediaPipe Selfie Multiclass Segmentation
+Copyright the MediaPipe Authors (Google), https://github.com/google-ai-edge/mediapipe
+Licence: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+
+Changes: converted to run in TensorFlow.js, with its weights stored as 8-bit
+numbers to make it smaller.

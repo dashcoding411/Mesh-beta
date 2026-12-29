@@ -38,7 +38,7 @@
 | `calls/{id}` | WebRTC signalling with `callerCandidates` / `calleeCandidates`; deleted after the call. |
 | `groups/{id}` | Circles. `members`, `joinRequests`, `guides/{id}/progress`. |
 | `events/{id}` | Gatherings. `rsvps`, `posts` (discussion), `photos` (from the start until 30 days on, by the host and people going), legacy `announcements`. |
-| `rolls/{id}` | Rolls (shared disposable cameras): `members`, `developAt`, `photoCount`. `photos` are unreadable until `developAt` (except by their author, for export and deletion); `shots/{uid}` counts each member's 27, tied to every photo by the rules. Images are developed on the device (`lib/filmLook.js`) and stored on R2 under `r/{uid}/`. |
+| `rolls/{id}` | Rolls (shared disposable cameras): `members`, `developAt`, `photoCount`. `photos` are unreadable until `developAt` (except by their author, for export and deletion); `shots/{uid}` counts each member's 27, tied to every photo by the rules. Images are developed on the device (`lib/flash.js`) and stored on R2 under `r/{uid}/`. |
 | `activity/{uid}` | Staff stats: `lastActiveAt` and which of the first 60 days since `joinedAt` the account was used. One write a day per device; owner and staff only. |
 | `news/{id}` | Stories as parallel block arrays plus `script`. `revisions`, `presence`, `updates` (live blog), `correctionRequests`. `newsWriters/{uid}` lists writers and holds their bylines. |
 | `locks/{uid}`, `usage/{uid}_{year}-{day}`, `familyLinks/{teenUid}`, `brickStats/{uid}` | Brick mode. |
@@ -501,7 +501,7 @@ readers, and the rules run the hate filter over them; the editor runs
 `checkContent` first. Stories with `fit` render in a 9:16 frame
 (`StoryFrame` in StoryViewer); older ones as before.
 
-## Rolls camera (`components/rolls`, `lib/digicam.js`, `lib/filmLook.js`, `lib/flashPhoto.js`, `lib/shutter.js`)
+## Rolls camera (`components/rolls`, `lib/digicam.js`, `lib/flash.js`, `lib/flashPhoto.js`, `lib/people.js`, `lib/shutter.js`)
 
 The roll camera is a mid-2000s compact. Shots get a buzz, a synthesised
 shutter click, blades and "TAKEN". Zoom is a W/T rocker (held), a pinch, or
@@ -515,7 +515,7 @@ out runs a little lower. A W–T bar shows while zooming. It paints the viewfind
 bar directly (a CSS scale) rather than re-rendering, and the shot crops the
 frame by the zoom, as a compact's digital zoom did.
 
-The light comes first, since no filter can add it. With the flash on, the back camera takes a
+Real light comes first. With the flash on, the back camera takes a
 still with the phone's own flash (`lib/flashPhoto.js`, through ImageCapture:
 Chrome on Android, Safari and the iPhone app from iOS 18.4); where a browser
 can't, it uses the torch and a video frame, and a selfie is lit by the whole
@@ -526,22 +526,55 @@ shapes rather than brightness, and the photo is turned and cropped to suit. A
 camera that fails once isn't asked again until it's reopened. iPhones play
 their own shutter sound for a flash still, so Mesh skips its own.
 
-Then the develop step (`developFrame`, with the look itself in
-`lib/filmLook.js`): a flash photo from a film point-and-shoot, clean and crisp
-with **no grain**. It's arithmetic on the device, with no model, nothing sent
-anywhere and nobody cut out, so there's no outline to give it away. In order: a slight correction for coloured light, and exposure;
-the finest texture eased (phones sharpen every pore); one colour table for the
-whole photo (`filmColour`, in Oklab: a film tone curve, creamy highlights, rich
-shadows, greens darker and toward olive, skies paler, skin richer with each
-person's own colour and shading kept); then light (`lightMap`), a soft pool
-where the skin tones are with the rest falling away. That light is added, not
-multiplied, so it fills the shaded side of a face and hardly touches the lit
-side. Last, a soft shine on skin and a faint warm glow round bright things.
-Much less light is added when a real flash fired, and with the flash off. The
-viewfinder shows it near enough with a CSS filter and a vignette. It was tuned
-by measuring before and after pairs of the look and checked on every skin tone
-in `filmLook.test.js`; change the numbers there with photos of people beside
-you, dark and pale skin both. The stamp is LED seven-segment digits
+Then `developFrame` makes the look: a photo from a digicam with its flash on.
+People are hit by hard, warm light and the room drops back behind them, clean
+and with **no grain**. A phone's flash is weak and often isn't there at all, so
+most of that light is worked out. No pixel is generated: it's arithmetic on the
+camera's own pixels, on the device.
+
+- `lib/people.js` finds who to light. One small model (Google's MediaPipe
+  Selfie Multiclass Segmentation, Apache 2.0, 4 MB in `src/assets/people`,
+  loaded when the camera opens and kept by the browser) traces the outline of
+  people and which of it is hair, skin or clothes, and does nothing else. It
+  runs on the TensorFlow.js the image checker already uses, and sees 256 x 256
+  pixels at a time, so it looks at the whole photo, then closer at anyone small,
+  then at each head. A closer look that contradicts the one before is dropped.
+- `lib/outline.js` puts the looks together and settles them on the photo's own
+  edges.
+- `lib/flashPeople.js` works out what the light does to people, in linear light.
+  How much: enough to bring skin to where a flash leaves it, judged against the
+  brightest thing they're wearing, so dark skin stays dark, and two people keep
+  the difference between them. Then one rule for shade and for patches of sun:
+  now that most of the light is the same everywhere, only what's left of the
+  room's still differs. (On a face, nothing smaller than an eye counts as shade.)
+  It's strongest on faces and falls off down the body, it's white in place of
+  whatever colour the room threw on them, and dark hair and black clothes give
+  little of it back. Skin's own lights are drawn out into a gleam along one
+  curve (`GLEAM`), with no hard edge. Where hair meets the wall, each pixel's
+  share of light from either side is worked out (`sharePerson`), so there's no
+  glow round anyone.
+- `lib/flash.js` puts the photo together: the room keeps what an exposure for the
+  flash would leave it, lamps hold their light and get a warm glow, and a compact
+  camera's bit of sharpening goes on last. A photo the phone's flash lit well
+  already has most of this, and gets little.
+- `lib/sky.js` finds a blue daytime sky, which goes pale, and `lib/filmColour.js`
+  has the colour: a contrast curve, skin as colourful as its brightness calls
+  for with each person's own colour kept, creamy highlights, golden lamps at
+  night, darker greens.
+
+The numbers were tuned by measuring before-and-after pairs of the look; change
+them with photos of people beside you, dark and pale skin both, and groups:
+faces are small there, and eyes are the first thing to go wrong. `flash.test.js`
+holds the parts that matter (dark skin isn't bleached, eyes stay dark, no ring
+round heads, no grain).
+
+It takes a few seconds, so it happens in the background, one shot after another
+(`queueShot` takes the promise), with the pixels worked on in
+`lib/flashWorker.js`; after five waiting shots the shutter waits for one to
+finish. If the model can't load (45 s at most), the shot is developed without the
+added light rather than lost. With the flash off it's the film colour alone. The
+viewfinder can't show the flash, only a hint of the colour and its fall-off.
+The stamp is LED seven-segment digits
 (`lib/stamp.js`, shared with the on-screen `SevenSeg` readouts and the story
 sticker) drawn as light, like a film camera's date back: soft-edged, a hot
 amber core and a red-orange bleed, screened on so it fades over a bright

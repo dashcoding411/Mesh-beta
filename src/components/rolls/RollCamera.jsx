@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, CameraOff, SwitchCamera, Volume2, VolumeX, X, Zap, ZapOff } from "lucide-react";
 import { useCamera } from "../../lib/useCamera";
-import { centreCrop, developFrame, loadFilm } from "../../lib/digicam";
+import { centreCrop, developFrame, roomToShoot, warmUpFlash } from "../../lib/digicam";
 import { flashPhoto } from "../../lib/flashPhoto";
 import { isIOS } from "../../lib/install";
 import { stampText, STAMP_COLOR } from "../../lib/stamp";
@@ -88,8 +88,12 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
 
   const { videoRef, streamRef, status, problem, cameras, retry, frameReady } = useCamera({ facing, size: SIZE });
   useEffect(() => { if (status === "live") shutterRef.current?.focus(); }, [status]);
-  // The film's colour table, made while the camera settles so the first shot doesn't wait.
-  useEffect(() => { const t = setTimeout(loadFilm, 700); return () => clearTimeout(t); }, []);
+  // What the flash needs, fetched while the camera settles so the first shot doesn't wait.
+  useEffect(() => {
+    if (!flash) return undefined;
+    const t = setTimeout(warmUpFlash, 700);
+    return () => clearTimeout(t);
+  }, [flash]);
 
   // The zoom. It moves every frame, so it paints the viewfinder and the zoom
   // bar directly rather than through React; the motor runs toward a target
@@ -298,13 +302,15 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
       setTaken((n) => n + 1);
       onShot?.(1);
       await wait(60); // so the shutter is seen to close before the developing starts
-      const developed = await developFrame(frame, { x: 0, y: 0, w: frame.width, h: frame.height }, { flash, fired, mirrored });
+      // Developed in the background, so the next shot doesn't wait for this one.
+      const developed = developFrame(frame, { x: 0, y: 0, w: frame.width, h: frame.height }, { flash, mirrored });
       frame.width = 0; // iPhones are slow to give a canvas's memory back otherwise
       queueShot(roll, developed, (err) => {
         setTaken((n) => Math.max(used, n - 1));
         onShot?.(-1);
         toast({ tone: "error", title: "A shot didn't save", body: err?.name === "UnsafeImageError" ? err.message : "You still have it to use." });
       });
+      await roomToShoot();
     } catch {
       toast({ tone: "error", title: "Couldn't take that shot" });
     } finally {
@@ -362,7 +368,7 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
     {/* Never hidden: iPhones may not play a hidden video, which then stays black.
         Its scale (zoom, and the mirror for a selfie) is set by paintZoom. */}
     <video ref={videoRef} autoPlay muted playsInline aria-hidden="true" style={turn ? { width: "100cqh", height: "100cqw" } : undefined}
-      className={`object-cover ${turn ? "absolute left-1/2 top-1/2 max-w-none" : "h-full w-full"} [filter:brightness(0.93)_contrast(1.1)_sepia(0.32)_saturate(1.37)]`} />
+      className={`object-cover ${turn ? "absolute left-1/2 top-1/2 max-w-none" : "h-full w-full"} [filter:brightness(0.97)_contrast(1.07)_sepia(0.08)_saturate(1.08)]`} />
     {/* The look, near enough: the film's colour above, and a flash's fall-off. */}
     {flash && <span className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_52%,transparent_42%,rgba(0,0,0,.34)_100%)]" aria-hidden="true" />}
     {status === "starting" && <span className="absolute inset-0 flex items-center justify-center" role="status" aria-label="Opening the camera"><Spinner /></span>}

@@ -1,8 +1,13 @@
-// The roll camera's darkroom, the canvas side: takes a frame, develops it
-// (`filmLook.js` has the look), prints the date stamp and makes the JPEG. It's
-// baked in at capture, so a photo looks the same wherever it's shared.
+// The roll camera's darkroom, the canvas side: takes a frame, has it lit and
+// developed (lib/flash.js has the look, lib/people.js finds who to light),
+// prints the date stamp and makes the JPEG. It's baked in at capture, so a
+// photo looks the same wherever it's shared.
+//
+// Developing takes a few seconds and happens in the background, one shot after
+// another, so the next one never waits for it.
 
-import { developPixels, filmTable } from "./filmLook";
+import partsJson from "../assets/people/parts.json?url";
+import partsBin from "../assets/people/parts.bin?url";
 import { stampLayout, stampText } from "./stamp";
 
 export const OUTPUT_LONG_SIDE = 2048;
@@ -55,8 +60,8 @@ const stampLights = new Map();
 /**
  * The stamp as light, the way a film camera's date back printed it: LEDs
  * behind the film exposed the digits into it, so they're soft at the edge,
- * hottest in the middle, with a red-orange bleed round them. Built a little larger or smaller than asked (sizes
- * step by about 12%) so sizes can share one.
+ * hottest in the middle, with a red-orange bleed round them. Built a little
+ * larger or smaller than asked (sizes step by about 12%) so sizes can share one.
  */
 function stampLight(text, height) {
   const h = Math.max(8, Math.round(2 ** (Math.round(Math.log2(height) * 6) / 6)));
@@ -131,30 +136,73 @@ export function drawStamp(ctx, text, right, bottom, height) {
   ctx.restore();
 }
 
-/** Gets the film ready, so the first shot doesn't wait for it. */
-export const loadFilm = () => { filmTable(); };
+// The model that traces people (lib/people.js), loaded once, when the roll camera opens.
+let finding = null;
+function finder() {
+  finding ||= Promise.all([import("@tensorflow/tfjs"), import("./people")]).then(async ([tf, people]) => {
+    const model = await people.loadFinder(tf, { json: partsJson, bin: partsBin });
+    // The first look is slow while it gets ready, so that's done now, on nothing.
+    const blank = document.createElement("canvas");
+    blank.width = blank.height = 64;
+    await people.looker(model, blank)({ x: 0, y: 0, side: 64 });
+    return (canvas) => people.findPeople(people.looker(model, canvas), canvas.width, canvas.height);
+  });
+  finding.catch(() => { finding = null; }); // so the next shot tries again
+  return finding;
+}
 
-/**
- * Develops a frame (a <video> or <canvas>, cropped to `crop`) into a Rolls
- * JPEG Blob at up to 2048 px on the long side. `flash` is whether the camera's
- * flash was on (off keeps the film colour with much less of the flash's light),
- * and `fired` whether the phone's own flash lit the photo.
- */
-export async function developFrame(source, crop, { flash = true, fired = false, mirrored = false, date = new Date() } = {}) {
-  const scale = Math.min(1, OUTPUT_LONG_SIDE / Math.max(crop.w, crop.h));
-  const width = Math.round(crop.w * scale);
-  const height = Math.round(crop.h * scale);
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
+/** Starts getting ready what the flash needs, so the first shot doesn't wait for it. */
+export const warmUpFlash = () => { finder().catch(() => {}); };
+
+// Who's in the photo, or null if that can't be worked out (no signal the first
+// time, an old phone): the shot is never lost for it. Nobody's waiting to see
+// it, so it can take a while.
+const PATIENCE = 45000;
+async function whoIsIn(canvas) {
+  let timer = 0;
+  try {
+    return await Promise.race([
+      finder().then((find) => find(canvas)),
+      new Promise((resolve) => { timer = setTimeout(() => resolve(null), PATIENCE); }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// The pixels are worked on in a worker (lib/flashWorker.js), or here if the
+// browser won't start one.
+let worker = null;
+const jobs = new Map();
+let lastJob = 0;
+function inWorker(job) {
+  if (!worker) {
+    worker = new Worker(new URL("./flashWorker.js", import.meta.url), { type: "module" });
+    const settle = (id, act) => { const waiting = jobs.get(id); jobs.delete(id); if (waiting) act(waiting); };
+    worker.onmessage = ({ data }) => settle(data.id, (j) => (data.buffer ? j.resolve(data.buffer) : j.reject(new Error(data.error))));
+    worker.onerror = () => { worker = null; for (const id of [...jobs.keys()]) settle(id, (j) => j.reject(new Error("worker"))); };
+  }
+  return new Promise((resolve, reject) => {
+    const id = ++lastJob;
+    jobs.set(id, { resolve, reject });
+    worker.postMessage({ id, ...job });
+  });
+}
+
+async function finish(canvas, { flash, date }) {
+  const { width, height } = canvas;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  ctx.imageSmoothingQuality = "high";
-  if (mirrored) { ctx.translate(width, 0); ctx.scale(-1, 1); }
-  ctx.drawImage(source, crop.x, crop.y, crop.w, crop.h, 0, 0, width, height);
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-
+  const who = flash ? await whoIsIn(canvas) : null;
   const img = ctx.getImageData(0, 0, width, height);
-  developPixels(img.data, width, height, { flash, fired });
+  try {
+    // Copied over rather than handed over, so it's still here if that fails.
+    img.data.set(new Uint8ClampedArray(await inWorker({ buffer: img.data.buffer, width, height, flash, who })));
+  } catch {
+    const { develop } = await import("./flash");
+    develop(img.data, width, height, who, { flash });
+  }
   ctx.putImageData(img, 0, 0);
 
   const stamp = Math.round(height * 0.045);
@@ -163,6 +211,42 @@ export async function developFrame(source, crop, { flash = true, fired = false, 
   const blob = await new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Couldn't develop the photo"))), "image/jpeg", JPEG_QUALITY));
   canvas.width = 0; // iPhones are slow to give a canvas's memory back otherwise
   return { blob, width, height };
+}
+
+// Shots being developed, oldest first. Each holds a whole photo, so a few at
+// most, or a phone runs short of memory.
+const line = [];
+const MOST_WAITING = 5;
+
+/** Resolves when there's room for another shot: at once, unless several are waiting. */
+export const roomToShoot = () => (line.length < MOST_WAITING ? Promise.resolve() : line[line.length - MOST_WAITING].then(() => {}, () => {}));
+
+/**
+ * Develops a frame (a <video> or <canvas>, cropped to `crop`) into a Rolls
+ * JPEG Blob at up to 2048 px on the long side: `{ blob, width, height }`.
+ * `flash` is whether the camera's flash was on; off keeps the film colour and
+ * the light that was there. The frame is copied at once, so it can be let go.
+ */
+export function developFrame(source, crop, { flash = true, mirrored = false, date = new Date() } = {}) {
+  const scale = Math.min(1, OUTPUT_LONG_SIDE / Math.max(crop.w, crop.h));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(crop.w * scale);
+  canvas.height = Math.round(crop.h * scale);
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.imageSmoothingQuality = "high";
+  if (mirrored) { ctx.translate(canvas.width, 0); ctx.scale(-1, 1); }
+  ctx.drawImage(source, crop.x, crop.y, crop.w, crop.h, 0, 0, canvas.width, canvas.height);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+  const before = line[line.length - 1];
+  const shot = (async () => {
+    await before?.catch(() => {});
+    return finish(canvas, { flash, date });
+  })();
+  line.push(shot);
+  const done = () => { line.splice(line.indexOf(shot), 1); };
+  shot.then(done, done);
+  return shot;
 }
 
 /** The crop of a `vw` x `vh` frame that fills `aspect` (width / height), centred. */

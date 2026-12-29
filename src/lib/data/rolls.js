@@ -213,7 +213,8 @@ export function onShotQueue(listener) {
   return () => listeners.delete(listener);
 }
 
-async function fileShot({ roll, blob, width, height }) {
+async function fileShot({ roll, shot }) {
+  const { blob, width, height } = await shot;
   const file = new File([blob], `roll-${Date.now()}.jpg`, { type: "image/jpeg" });
   await assertSafe(file);
   const { url } = await uploadRollShot(file);
@@ -245,9 +246,13 @@ async function drain() {
   busy = false;
 }
 
-/** Adds a developed shot to the queue. `onFail` hands the shot back if it can't be saved. */
-export function queueShot(roll, { blob, width, height }, onFail) {
-  queue.push({ roll, blob, width, height, onFail });
+/**
+ * Adds a shot to the queue: `{ blob, width, height }`, or a promise of it while
+ * it's still being developed. `onFail` hands the shot back if it can't be saved.
+ */
+export function queueShot(roll, shot, onFail) {
+  Promise.resolve(shot).catch(() => {}); // dealt with when its turn comes
+  queue.push({ roll, shot, onFail });
   state = { ...state, saving: queue.length + (busy ? 1 : 0) };
   emit();
   drain();
