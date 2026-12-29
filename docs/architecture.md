@@ -38,7 +38,7 @@
 | `calls/{id}` | WebRTC signalling with `callerCandidates` / `calleeCandidates`; deleted after the call. |
 | `groups/{id}` | Circles. `members`, `joinRequests`, `guides/{id}/progress`. |
 | `events/{id}` | Gatherings. `rsvps`, `posts` (discussion), `photos` (from the start until 30 days on, by the host and people going), legacy `announcements`. |
-| `rolls/{id}` | Rolls (shared disposable cameras): `members`, `developAt`, `photoCount`. `photos` are unreadable until `developAt` (except by their author, for export and deletion); `shots/{uid}` counts each member's 27, tied to every photo by the rules. Images are digicam-graded on the device (`lib/digicam.js`) and stored on R2 under `r/{uid}/`. |
+| `rolls/{id}` | Rolls (shared disposable cameras): `members`, `developAt`, `photoCount`. `photos` are unreadable until `developAt` (except by their author, for export and deletion); `shots/{uid}` counts each member's 27, tied to every photo by the rules. Images are developed on the device (`lib/filmLook.js`) and stored on R2 under `r/{uid}/`. |
 | `activity/{uid}` | Staff stats: `lastActiveAt` and which of the first 60 days since `joinedAt` the account was used. One write a day per device; owner and staff only. |
 | `news/{id}` | Stories as parallel block arrays plus `script`. `revisions`, `presence`, `updates` (live blog), `correctionRequests`. `newsWriters/{uid}` lists writers and holds their bylines. |
 | `locks/{uid}`, `usage/{uid}_{year}-{day}`, `familyLinks/{teenUid}`, `brickStats/{uid}` | Brick mode. |
@@ -501,7 +501,7 @@ readers, and the rules run the hate filter over them; the editor runs
 `checkContent` first. Stories with `fit` render in a 9:16 frame
 (`StoryFrame` in StoryViewer); older ones as before.
 
-## Rolls camera (`components/rolls`, `lib/digicam.js`, `lib/shutter.js`)
+## Rolls camera (`components/rolls`, `lib/digicam.js`, `lib/filmLook.js`, `lib/flashPhoto.js`, `lib/shutter.js`)
 
 The roll camera is a mid-2000s compact. Shots get a buzz, a synthesised
 shutter click, blades and "TAKEN". Zoom is a W/T rocker (held), a pinch, or
@@ -513,30 +513,39 @@ gear ticks, nothing below about 700 Hz) is driven by the same speed every
 frame, so volume, pitch and ticking rise and fall with the movement; zooming
 out runs a little lower. A W–T bar shows while zooming. It paints the viewfinder and the
 bar directly (a CSS scale) rather than re-rendering, and the shot crops the
-frame by the zoom, as a compact's digital zoom did. The develop step
-(`developFrame`) picks its look from the flash switch (`LOOKS`): with the
-flash, an early-2000s compact (more contrast, black at about 8, punchier
-primaries, little warming, a hard centre pop falling off to the corners);
-without it, warm 35mm film tuned against scanned disposable-camera rolls
-(black lifted to a murky 19 or so, cool teal shadows, blues and teals kept
-richer, softer, amber, a gentle vignette, heavier grain). Both: a 3x3 binomial blur
-(`softCopy`, about 0.7 px) blended in to take off the phone's sharpening; a
-monotone-cubic tone curve with a little upper-mid punch and a soft
-shoulder (white about 240); gold highlights, with slightly magenta shadows under flash;
-per-pixel colour (`filmColour`: reds and oranges warmer, skin a touch
-brighter, yellows toward orange, greens toward olive and quieter, blues
-toward cyan and quieter, muted colours lifted and loud ones calmed); a
-faint red-cyan fringe toward the corners (`lensFringe`, up to 1 px); a
-cheap lens's softness, sharp in the middle and blending toward a
-scaled-down-and-up blur at the edges and corners (`lensBlur`); grain like a
-scanned roll, in soft clumps of two sizes, mostly brightness with a faint
-colour speckle, peaking in the mid-tones but running through shadows and
-sky; faint warm halation round the brightest spots (screened, so it can't
-pass white); and the date stamp. The stamp is LED seven-segment digits
+frame by the zoom, as a compact's digital zoom did.
+
+The light comes first, since no filter can add it. With the flash on, the back camera takes a
+still with the phone's own flash (`lib/flashPhoto.js`, through ImageCapture:
+Chrome on Android, Safari and the iPhone app from iOS 18.4); where a browser
+can't, it uses the torch and a video frame, and a selfie is lit by the whole
+screen going white. A still doesn't come framed like the viewfinder: iPhones
+don't say which way up the phone was, and it can see wider than the video. So
+`lineUp` matches a small copy of it to a small copy of the viewfinder, by
+shapes rather than brightness, and the photo is turned and cropped to suit. A
+camera that fails once isn't asked again until it's reopened. iPhones play
+their own shutter sound for a flash still, so Mesh skips its own.
+
+Then the develop step (`developFrame`, with the look itself in
+`lib/filmLook.js`): a flash photo from a film point-and-shoot, clean and crisp
+with **no grain**. It's arithmetic on the device, with no model, nothing sent
+anywhere and nobody cut out, so there's no outline to give it away. In order: a slight correction for coloured light, and exposure;
+the finest texture eased (phones sharpen every pore); one colour table for the
+whole photo (`filmColour`, in Oklab: a film tone curve, creamy highlights, rich
+shadows, greens darker and toward olive, skies paler, skin richer with each
+person's own colour and shading kept); then light (`lightMap`), a soft pool
+where the skin tones are with the rest falling away. That light is added, not
+multiplied, so it fills the shaded side of a face and hardly touches the lit
+side. Last, a soft shine on skin and a faint warm glow round bright things.
+Much less light is added when a real flash fired, and with the flash off. The
+viewfinder shows it near enough with a CSS filter and a vignette. It was tuned
+by measuring before and after pairs of the look and checked on every skin tone
+in `filmLook.test.js`; change the numbers there with photos of people beside
+you, dark and pale skin both. The stamp is LED seven-segment digits
 (`lib/stamp.js`, shared with the on-screen `SevenSeg` readouts and the story
 sticker) drawn as light, like a film camera's date back: soft-edged, a hot
-amber core, a red-orange bleed and grain, screened on so it fades over a
-bright sky (`drawStamp`, built once per size and cached).
+amber core and a red-orange bleed, screened on so it fades over a bright
+sky (`drawStamp`, built once per size and cached).
 
 Links never open in M.A.T.H: tapped in Messages or another app, a roll link
 opens in Safari or that app's own browser, each signed in separately. So the

@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, CameraOff, SwitchCamera, Volume2, VolumeX, X, Zap, ZapOff } from "lucide-react";
 import { useCamera } from "../../lib/useCamera";
-import { centreCrop, developFrame } from "../../lib/digicam";
+import { centreCrop, developFrame, loadFilm } from "../../lib/digicam";
+import { flashPhoto } from "../../lib/flashPhoto";
+import { isIOS } from "../../lib/install";
 import { stampText, STAMP_COLOR } from "../../lib/stamp";
 import SevenSeg from "./SevenSeg";
 import { SHOTS_PER_PERSON, developLabel, queueShot } from "../../lib/data/rolls";
@@ -60,6 +62,7 @@ const COAST = 0.04; // how far it runs on after letting go
 const FACING_KEY = "mesh:camera-facing";
 const FLASH_KEY = "mesh:roll-flash";
 const SOUND_KEY = "mesh:roll-sound";
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const read = (k, fallback) => { try { return localStorage.getItem(k) || fallback; } catch { return fallback; } };
 const write = (k, v) => { try { localStorage.setItem(k, v); } catch { /* storage blocked */ } };
 
@@ -85,6 +88,8 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
 
   const { videoRef, streamRef, status, problem, cameras, retry, frameReady } = useCamera({ facing, size: SIZE });
   useEffect(() => { if (status === "live") shutterRef.current?.focus(); }, [status]);
+  // The film's colour table, made while the camera settles so the first shot doesn't wait.
+  useEffect(() => { const t = setTimeout(loadFilm, 700); return () => clearTimeout(t); }, []);
 
   // The zoom. It moves every frame, so it paints the viewfinder and the zoom
   // bar directly rather than through React; the motor runs toward a target
@@ -231,7 +236,7 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
   const toggleFlash = () => { write(FLASH_KEY, flash ? "off" : "on"); setFlash(!flash); };
   const toggleSound = () => { write(SOUND_KEY, sound ? "off" : "on"); setSound(!sound); };
 
-  // The back camera's torch where the browser allows it; the screen lights a selfie.
+  // The back camera's torch, where its flash can't be fired but the torch can.
   const torch = async (on) => {
     const track = streamRef.current?.getVideoTracks()[0];
     if (!track?.getCapabilities?.().torch) return false;
@@ -251,30 +256,50 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
         toast({ tone: "error", title: "The camera isn't showing a picture yet", body: "Try again, or close the camera and open it again. No shot was used." });
         return;
       }
-      if (flash) {
-        if (mirrored) { setBlink(true); await new Promise((r) => setTimeout(r, 140)); }
-        else if (await torch(true)) await new Promise((r) => setTimeout(r, 260));
-      }
       // What the viewfinder shows: the 4:3 middle, narrowed by the zoom.
       // Turned sideways, the frames arrive the right way up for the world, so
       // what the viewfinder shows (and the shot) is a sideways 4:3.
-      const whole = centreCrop(el.videoWidth, el.videoHeight, turn ? LANDSCAPE : PORTRAIT);
-      const z = zoomRef.current;
-      const w = Math.round(whole.w / z);
-      const h = Math.round(whole.h / z);
-      const crop = { x: Math.round(whole.x + (whole.w - w) / 2), y: Math.round(whole.y + (whole.h - h) / 2), w, h };
-      // Grab the frame now; developing it can take a moment.
-      const frame = document.createElement("canvas");
-      frame.width = crop.w;
-      frame.height = crop.h;
-      frame.getContext("2d").drawImage(el, crop.x, crop.y, crop.w, crop.h, 0, 0, crop.w, crop.h);
-      if (flash && !mirrored) torch(false);
-      if (sound) shutterClick();
+      const view = () => {
+        const whole = centreCrop(el.videoWidth, el.videoHeight, turn ? LANDSCAPE : PORTRAIT);
+        const w = Math.round(whole.w / zoomRef.current);
+        const h = Math.round(whole.h / zoomRef.current);
+        return { x: Math.round(whole.x + (whole.w - w) / 2), y: Math.round(whole.y + (whole.h - h) / 2), w, h };
+      };
+      const grab = (most = Infinity) => {
+        const v = view();
+        const k = Math.min(1, most / Math.max(v.w, v.h));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(v.w * k);
+        canvas.height = Math.round(v.h * k);
+        canvas.getContext("2d").drawImage(el, v.x, v.y, v.w, v.h, 0, 0, canvas.width, canvas.height);
+        return canvas;
+      };
+      // The light. The phone's real flash for the back camera, or its torch
+      // where a browser can't fire the flash; the whole screen for a selfie.
+      // The waits let the camera adjust to it.
+      let frame = null;
+      let fired = false;
+      if (flash && mirrored) {
+        setBlink(true);
+        await wait(320);
+      } else if (flash) {
+        const v = view();
+        const share = Math.max(v.w, v.h) / Math.max(el.videoWidth, el.videoHeight);
+        frame = await flashPhoto(streamRef.current?.getVideoTracks()[0], grab(480), share, turn);
+        fired = Boolean(frame);
+        if (!fired && (await torch(true))) await wait(450);
+      }
+      frame ||= grab();
+      if (flash && !mirrored && !fired) torch(false);
+      // An iPhone makes its own shutter sound when its flash takes the photo.
+      if (sound && !(fired && isIOS())) shutterClick();
       setBlink(false);
       setShot((n) => n + 1);
       setTaken((n) => n + 1);
       onShot?.(1);
-      const developed = await developFrame(frame, { x: 0, y: 0, w: crop.w, h: crop.h }, { flash, mirrored });
+      await wait(60); // so the shutter is seen to close before the developing starts
+      const developed = await developFrame(frame, { x: 0, y: 0, w: frame.width, h: frame.height }, { flash, fired, mirrored });
+      frame.width = 0; // iPhones are slow to give a canvas's memory back otherwise
       queueShot(roll, developed, (err) => {
         setTaken((n) => Math.max(used, n - 1));
         onShot?.(-1);
@@ -337,7 +362,9 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
     {/* Never hidden: iPhones may not play a hidden video, which then stays black.
         Its scale (zoom, and the mirror for a selfie) is set by paintZoom. */}
     <video ref={videoRef} autoPlay muted playsInline aria-hidden="true" style={turn ? { width: "100cqh", height: "100cqw" } : undefined}
-      className={`object-cover ${turn ? "absolute left-1/2 top-1/2 max-w-none" : "h-full w-full"} ${flash ? "[filter:contrast(1.05)_saturate(1.05)]" : "[filter:contrast(0.94)_saturate(0.9)_sepia(0.06)]"}`} />
+      className={`object-cover ${turn ? "absolute left-1/2 top-1/2 max-w-none" : "h-full w-full"} [filter:brightness(0.93)_contrast(1.1)_sepia(0.32)_saturate(1.37)]`} />
+    {/* The look, near enough: the film's colour above, and a flash's fall-off. */}
+    {flash && <span className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_52%,transparent_42%,rgba(0,0,0,.34)_100%)]" aria-hidden="true" />}
     {status === "starting" && <span className="absolute inset-0 flex items-center justify-center" role="status" aria-label="Opening the camera"><Spinner /></span>}
     {(status === "denied" || status === "unavailable") && (
       <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-8 text-center">
@@ -393,7 +420,6 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
         <span className="absolute bottom-3 right-3"><SevenSeg text={today} height={14} color={STAMP_COLOR} glow /></span>
       </div>
     )}
-    {blink && <span className="pointer-events-none absolute inset-0 bg-white" aria-hidden="true" />}
     {shot > 0 && (
       <span key={shot} aria-hidden="true">
         <span className="shutter-top pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-black" />
@@ -432,6 +458,7 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
         {shutterButton}
         {flipButton || <span />}
       </div>
+      {blink && <span className="pointer-events-none absolute inset-0 z-10 bg-white" aria-hidden="true" />}
       <p className="sr-only" aria-live="polite">{shot > 0 ? "Photo taken. " : ""}{left} shots left</p>
     </div>,
     document.body,
