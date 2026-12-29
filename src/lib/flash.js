@@ -80,6 +80,18 @@ function darksOf(Y, m, room, day, gloom) {
   return Float32Array.from({ length: 256 }, (_, i) => clamp(steeper * Math.min(0, Math.log(Math.max(byteToLight[i], 0.0015) / pivot)), -1.3, 0.8));
 }
 
+// Skin isn't a mirror: pores break a shine up into sparkle. A smooth scatter of
+// dots, -1 to 1, as coarse as `size` pixels.
+const scatter = (x, y) => { let t = Math.imul(x, 374761393) + Math.imul(y, 668265263); t = Math.imul(t ^ (t >>> 13), 1274126177); return ((t ^ (t >>> 16)) >>> 0) / 2147483648 - 1; };
+function dots(u, v) {
+  const [i, j] = [Math.floor(u), Math.floor(v)];
+  const [a, b] = [u - i, v - j];
+  const [p, q] = [a * a * (3 - 2 * a), b * b * (3 - 2 * b)];
+  const top = scatter(i, j) + (scatter(i + 1, j) - scatter(i, j)) * p;
+  return top + (scatter(i, j + 1) + (scatter(i + 1, j + 1) - scatter(i, j + 1)) * p - top) * q;
+}
+const pores = (x, y, size) => 0.65 * dots(x / size, y / size) + 0.55 * dots(x / (size * 2.3) + 31, y / (size * 2.3) + 17);
+
 const KNEE = luminance(65); // skin brighter than this gives way, so only what really shines goes white
 // Lamps, windows and bright sky keep most of their light when the room goes down.
 const lamps = Float32Array.from({ length: 256 }, (_, i) => ease(0.6, 0.97, i / 255));
@@ -109,7 +121,7 @@ export function develop(px, W, H, who = null, { flash = true } = {}) {
       const corner = 0.5 * (((i % w) * 2) / w - 1) ** 2 + 0.5 * ((((i / w) | 0) * 2) / h - 1) ** 2;
       return gain + (flash ? (1 - day) * (0.12 - 0.5 * corner) : 0);
     });
-    lit = { people: room, room, warm: [none, none, none], shine: none, haze: 0, gloom: 0 };
+    lit = { people: room, room, warm: [none, none, none], shine: none, haze: 0, gloom: 0, gloss: none, eyes: 0.05 };
   }
 
   // Punch: broad shapes stand out more, edges stay as they are, and skin hardly changes.
@@ -151,8 +163,9 @@ export function develop(px, W, H, who = null, { flash = true } = {}) {
   crispen(px, W, H, them ? reader(weave([them.m, s], w, h), W, H) : null);
   const step = Math.round(day * 4) / 4;
   const [theirs, behind] = [printTable(step), printTable(step, true)];
-  const back = reader(weave([lit.people, lit.room, ...lit.warm, lit.shine, punch, edge.a, edge.b, s, ...spill, pale.a, pale.b], w, h), W, H);
-  const at = new Float32Array(15);
+  const back = reader(weave([lit.people, lit.room, ...lit.warm, lit.shine, punch, edge.a, edge.b, s, ...spill, pale.a, pale.b, lit.gloss, soft], w, h), W, H);
+  const at = new Float32Array(17);
+  const pore = Math.max(1.2, lit.eyes * Math.max(W, H) * 0.02);
   const out = new Float32Array(3);
   const theirsOut = new Float32Array(3);
   const outside = ease(0.4, 0.85, day); // (a painted sky at a party isn't one)
@@ -161,7 +174,7 @@ export function develop(px, W, H, who = null, { flash = true } = {}) {
     for (let x = 0; x < W; x++) {
       const j = (y * W + x) * 4;
       back.at(x, at);
-      const [people, room, red, green, blue, shine, more, ea, eb, skin, spillR, spillG, spillB, pa, pb] = at;
+      const [people, room, red, green, blue, shine, more, ea, eb, skin, spillR, spillG, spillB, pa, pb, gloss, near] = at;
       const m = ease(0.06, 0.94, (ea * px[j + 3]) / 255 + eb);
       const light = px[j + 3];
       const lamp = room < 0 ? room * 0.6 * (1 - m) * lamps[light] : 0;
@@ -184,6 +197,14 @@ export function develop(px, W, H, who = null, { flash = true } = {}) {
         R += add * 1.02;
         G += add;
         B += add * 0.95;
+      }
+      if (gloss > 0.01) {
+        // The photo's own texture breaks it up, and pores where the photo's too soft to have any.
+        const grain = clamp(3 * (Math.log(Math.max(byteToLight[light], 0.0012)) - near), -0.4, 0.4) + 0.26 * pores(x, y, pore);
+        const add = clamp(0.8 * gloss * (1 + grain), 0, 0.74) * m;
+        R += Math.max(0, 1 - R) * add;
+        G += Math.max(0, 1 - G) * add * 0.96;
+        B += Math.max(0, 1 - B) * add * 0.89;
       }
       const [r, g, b] = [stored(R), stored(G), stored(B)];
       if (m < 0.998) print(behind, r, g, b, out);

@@ -3,6 +3,8 @@ import { crispen } from "../detail.js";
 import { luma, print, printColour, printTable, toLab, toLinear } from "../filmColour.js";
 import { daylight, develop } from "../flash.js";
 import { lightFor } from "../flashPeople.js";
+import { findFaces } from "../faces.js";
+import { shineOn } from "../flashShine.js";
 import { fieldSize, trace } from "../outline.js";
 import { SIZE } from "../people.js";
 
@@ -115,7 +117,7 @@ describe("the Rolls flash", () => {
     const bare = (x, y) => (kindAt(x, y) === "clothes" ? "skin" : kindAt(x, y));
     const after = paint({ ...dim, skin }, bare);
     develop(after, W, H, seen(bare));
-    expect(light(after, 90, 100)).toBeLessThan(73);
+    expect(light(after, 72, 112)).toBeLessThan(73); // (off to the side of the flash's shine)
   });
 
   it("leaves two people their own skin", () => {
@@ -127,10 +129,10 @@ describe("the Rolls flash", () => {
     expect(gap(after)).toBeLessThan(gap(before)); // some of it was the light
   });
 
-  it("draws out a shine that's there, and doesn't invent one", () => {
+  it("draws out a shine that's there, and adds none to a real flash photo", () => {
     // A forehead with a soft pale shine on it, and one without.
     const shiny = { ...dim, skin: (x, y) => { const k = Math.exp(-(((x - 90) / 5) ** 2) - ((y - 92) / 5) ** 2); return [104 + 46 * k, 74 + 52 * k, 60 + 54 * k]; } };
-    const [before, after, plain] = [paint(shiny), lit(shiny), lit(dim)];
+    const [before, after, plain] = [paint(shiny), ...[shiny, dim].map((c) => lit(c, { flash: "real" }))];
     const stands = (px) => light(px, 90, 92, 1) - light(px, 74, 104, 2);
     expect(stands(after)).toBeGreaterThan(stands(before) + 4);
     expect(Math.abs(stands(plain))).toBeLessThan(2);
@@ -206,11 +208,11 @@ describe("the Rolls flash", () => {
   it("only exposes a photo the phone's own flash lit: one exposure, nobody relit", () => {
     // Dark all round, them a little under, and one side of the face in the flash's own shade.
     const flashed = { room: [26, 23, 22], skin: (x) => (x < 78 ? [120, 86, 70] : [160, 118, 98]), hair: [48, 36, 30], clothes: [120, 48, 48] };
-    const [before, real, worked] = [paint(flashed), lit(flashed, { flash: "real" }), lit(flashed)];
+    const [before, real] = [paint(flashed), lit(flashed, { flash: "real" })];
     expect(light(real, 98, 100)).toBeGreaterThan(light(before, 98, 100) + 4); // brighter
     expect(light(real, 98, 100)).toBeLessThan(76);
-    const shape = (px) => light(px, 98, 100, 2) - light(px, 68, 100, 2);
-    expect(shape(real)).toBeGreaterThan(shape(worked)); // and its shadows stay
+    const shape = (px) => light(px, 84, 118, 1) - light(px, 72, 118, 1);
+    expect(shape(real)).toBeGreaterThan(shape(before) * 0.85); // its shadows stay
     expect(light(real, 20, 60)).toBeLessThan(10); // and the night stays dark
   });
 
@@ -243,6 +245,62 @@ describe("the Rolls flash", () => {
     expect(daylight(flat(80, 130, 60))).toBeGreaterThan(0.9); // grass
     expect(daylight(flat(60, 52, 46))).toBe(0); // a dim room
     expect(daylight(flat(240, 226, 200))).toBeLessThanOrEqual(0.3); // a bright one
+  });
+});
+
+describe("the flash's shine", () => {
+  // A face, as light in logs: eyes, brows, a mouth and the shade under a nose, tilted by `turn`.
+  const [w, h] = [160, 180];
+  const draw = (turn = 0, { bare = false, aside = 0 } = {}) => {
+    const lg = new Float32Array(w * h);
+    const skin = new Float32Array(w * h);
+    const d = 30;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const [dx, dy] = [(x - 80) / d, (y - 76) / d];
+      const [u, v] = [dx * Math.cos(turn) + dy * Math.sin(turn), dy * Math.cos(turn) - dx * Math.sin(turn)];
+      const spot = (cx, cy, rx, ry) => Math.exp(-(((u - cx) / rx) ** 2) - ((v - cy) / ry) ** 2);
+      skin[y * w + x] = ((u - aside) / 1.05) ** 2 + ((v - 0.45) / 1.45) ** 2 < 1 ? 1 : 0;
+      lg[y * w + x] = -1.5 - (bare ? 0 : 1.3 * (spot(-0.5, 0, 0.2, 0.1) + spot(0.5, 0, 0.2, 0.1)) + 0.5 * (spot(-0.52, -0.3, 0.26, 0.06) + spot(0.52, -0.3, 0.26, 0.06)) + 0.7 * spot(0, 1.1, 0.34, 0.07) + 0.35 * (spot(-0.14, 0.7, 0.07, 0.05) + spot(0.14, 0.7, 0.07, 0.05)));
+    }
+    return { lg, skin };
+  };
+  const shine = ({ lg, skin }, head = skin) => shineOn({ s: skin, skin, head, m: skin }, { w, h, lg }, new Float32Array(w * h).fill(-1.5), 9).gloss;
+  const at = (g, u, v) => { let sum = 0; for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) sum += g[(Math.round(76 + v * 30) + y) * w + Math.round(80 + u * 30) + x] / 25; return sum; };
+
+  it("finds the eyes, however the head's tilted, and says when it can't", () => {
+    for (const turn of [0, 0.3, -0.35]) {
+      const { lg, skin } = draw(turn);
+      const [f] = findFaces({ light: lg, face: skin }, w, h);
+      expect(Math.hypot(f.x - 80, f.y - 76)).toBeLessThan(5);
+      expect(Math.abs(f.d - 30)).toBeLessThan(5);
+      expect(Math.abs(f.turn - turn)).toBeLessThan(0.15);
+      expect(f.seen).toBe(true);
+    }
+    const { lg, skin } = draw(0, { bare: true });
+    expect(findFaces({ light: lg, face: skin }, w, h)[0].seen).toBe(false);
+    expect(findFaces({ light: lg, face: new Float32Array(w * h) }, w, h)).toEqual([]);
+  });
+
+  it("lands on the forehead, nose and cheekbones, not the eyes, mouth or jaw", () => {
+    const g = shine(draw());
+    for (const [u, v] of [[0, -0.55], [0, 0.52], [0.5, 0.45], [-0.5, 0.45]]) expect(at(g, u, v)).toBeGreaterThan(0.2);
+    for (const [u, v] of [[0.5, 0], [-0.5, 0], [0, 1.1], [0.85, 0.9], [-0.85, 0.9]]) expect(at(g, u, v)).toBeLessThan(0.15);
+  });
+
+  it("moves round as the head turns", () => {
+    // More cheek on the right of their eyes means they're looking left, so that cheek faces us.
+    const g = shine(draw(0, { aside: 0.28 }));
+    expect(at(g, 0.55, 0.45) + at(g, 0.7, 0.45)).toBeGreaterThan(at(g, -0.55, 0.45) + at(g, -0.7, 0.45) + 0.1);
+  });
+
+  it("runs along the middle of an arm, and leaves its edges", () => {
+    const skin = Float32Array.from({ length: w * h }, (_, i) => (Math.abs((i % w) - 80) < 18 && i / w > 10 && i / w < 170 ? 1 : 0));
+    const lg = Float32Array.from({ length: w * h }, (_, i) => -1.5 + 0.12 * Math.exp(-((((i % w) - 80) / 7) ** 2)));
+    const g = shine({ lg, skin }, new Float32Array(w * h));
+    const across = (x) => g[90 * w + x];
+    expect(across(80)).toBeGreaterThan(0.2);
+    expect(across(80)).toBeGreaterThan(4 * across(68));
+    expect(across(40)).toBe(0);
   });
 });
 

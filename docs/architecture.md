@@ -558,7 +558,15 @@ is generated: it's arithmetic on the camera's own pixels, on the device.
   whatever colour the room threw on them (a white shirt under yellow lamps comes
   out white). Black hair and black clothes give little back. The room gets darker
   the further it is from them, so there's no line round anyone. A shine that's
-  already on their skin is drawn out; none is drawn on.
+  already on their skin is drawn out.
+- `lib/flashShine.js` is the flash mirrored in their skin, the crisp white shine on a
+  forehead, nose, cheekbone or arm. Skin shines where it faces the camera, so it
+  needs shapes: a face is a simple head in 3D (`depth`), put where `lib/faces.js`
+  finds the eyes (one pattern tried everywhere, not a model) and turned the way the
+  face's outline says it's turned; arms and shoulders are rounded out from their
+  outlines (`inflate`). It skips brows, beards, mouths, necks and slivers of
+  forehead between curls, and pores break it up. A photo a real flash lit gets
+  none, as its own shine is there already.
 - `lib/filmColour.js` is the print: one contrast curve and one set of colours for
   the photo, worked out once as a table and looked up per pixel. Skin is kept to a
   natural hue (rosier on fair people, more golden on dark-haired ones) and only so
@@ -574,7 +582,8 @@ is generated: it's arithmetic on the camera's own pixels, on the device.
 
 The numbers were tuned on before-and-after pairs of the look, and on photos from
 real compact cameras with the flash on. Things that were tried and looked bad:
-painting shine where a flash would put it, developing skin, hair, clothes and room
+painting shine onto fixed spots of a face (it looked like
+makeup: it has to follow the head's shape), developing skin, hair, clothes and room
 each their own way, and lifting blacks at night. Change the numbers
 with photos of people beside you, dark and pale skin both, and groups:
 faces are small there, and eyes are the first thing to go wrong. Look at someone

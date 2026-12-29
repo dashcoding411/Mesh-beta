@@ -15,6 +15,7 @@
 
 import { DEG, fromLab, hueOf, lightness, luma, luminance, toLab } from "./filmColour";
 import { blur, clamp, each, ease, near, pick, rank } from "./filters";
+import { shineOn } from "./flashShine";
 import { trace } from "./outline";
 
 /**
@@ -259,5 +260,7 @@ export function lightPeople({ m, s, hair, skin, rest, head, gold }, photo, { day
 
   const darkest = Math.exp(rank(pick(fine, (i) => m[i] > 0.9), 0.03));
   const haze = real ? 0 : clamp(darkest * 0.85 - black, 0, 0.012) * ease(Math.log(1.4), Math.log(2.8), gain);
-  return { people, room, warm, shine, haze, gloom };
+  // And the flash's own reflection, which a real one has left there already.
+  const { gloss, eyes } = real ? { gloss: new Float32Array(n), eyes: wide * 3 } : shineOn({ s, skin, head, m }, photo, around, wide);
+  return { people, room, warm, shine, haze, gloom, gloss, eyes: eyes / S };
 }
