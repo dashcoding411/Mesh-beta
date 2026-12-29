@@ -283,6 +283,7 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
       // The waits let the camera adjust to it.
       let frame = null;
       let fired = false;
+      let torched = false;
       if (flash && mirrored) {
         setBlink(true);
         await wait(320);
@@ -291,7 +292,10 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
         const share = Math.max(v.w, v.h) / Math.max(el.videoWidth, el.videoHeight);
         frame = await flashPhoto(streamRef.current?.getVideoTracks()[0], grab(480), share, turn);
         fired = Boolean(frame);
-        if (!fired && (await torch(true))) await wait(450);
+        if (!fired) {
+          torched = await torch(true);
+          if (torched) await wait(450);
+        }
       }
       frame ||= grab();
       if (flash && !mirrored && !fired) torch(false);
@@ -302,8 +306,9 @@ export default function RollCamera({ roll, used, onClose, onShot }) {
       setTaken((n) => n + 1);
       onShot?.(1);
       await wait(60); // so the shutter is seen to close before the developing starts
-      // Developed in the background, so the next shot doesn't wait for this one.
-      const developed = developFrame(frame, { x: 0, y: 0, w: frame.width, h: frame.height }, { flash, mirrored });
+      // Developed in the background, so the next shot doesn't wait for this one. Light that
+      // was really there only needs developing; a selfie's screen is too weak to count.
+      const developed = developFrame(frame, { x: 0, y: 0, w: frame.width, h: frame.height }, { flash: fired || torched ? "real" : flash, mirrored });
       frame.width = 0; // iPhones are slow to give a canvas's memory back otherwise
       queueShot(roll, developed, (err) => {
         setTaken((n) => Math.max(used, n - 1));

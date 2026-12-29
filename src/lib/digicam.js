@@ -224,8 +224,8 @@ export const roomToShoot = () => (line.length < MOST_WAITING ? Promise.resolve()
 /**
  * Develops a frame (a <video> or <canvas>, cropped to `crop`) into a Rolls
  * JPEG Blob at up to 2048 px on the long side: `{ blob, width, height }`.
- * `flash` is whether the camera's flash was on; off keeps the film colour and
- * the light that was there. The frame is copied at once, so it can be let go.
+ * `flash` is true to light people as a flash would, "real" if the phone's own
+ * flash just did, or false to leave the light as it was. The frame is copied at once, so it can be let go.
  */
 export function developFrame(source, crop, { flash = true, mirrored = false, date = new Date() } = {}) {
   const scale = Math.min(1, OUTPUT_LONG_SIDE / Math.max(crop.w, crop.h));

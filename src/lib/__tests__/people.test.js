@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blur, distance, guided, highest, near, rank, shrink, enlarge } from "../filters.js";
+import { blur, guided, highest, lowest, near, rank, shrink, enlarge } from "../filters.js";
 import { SIZE, agrees, bodyBoxes, chestBox, clumps, evenOut, findPeople, headBoxes, settle, unpack } from "../people.js";
 
 const KIND = { hair: 0, body: 1, face: 2, clothes: 3, other: 4 };
@@ -116,20 +116,17 @@ describe("the filters they're worked out with", () => {
     expect(Math.max(...blur(new Float32Array(w * h).fill(0.4), w, h, 9))).toBeCloseTo(0.4, 5);
   });
 
-  it("measures distances and finds the highest value near, exactly", () => {
-    const on = noise.map((v) => (v > 0.12 ? 1 : 0));
-    const d = distance(on, w, h);
-    const top = highest(noise, w, h, 3);
+  it("finds the highest and lowest values near, exactly", () => {
+    const [top, bottom] = [highest(noise, w, h, 3), lowest(noise, w, h, 3)];
     for (let i = 0; i < w * h; i += 7) {
       const [x, y] = [i % w, (i / w) | 0];
-      let [nearest, most] = [Infinity, 0];
+      let [most, least] = [-Infinity, Infinity];
       for (let j = 0; j < w * h; j++) {
         const [u, v] = [j % w, (j / w) | 0];
-        if (!on[j]) nearest = Math.min(nearest, Math.hypot(u - x, v - y));
-        if (Math.abs(u - x) <= 3 && Math.abs(v - y) <= 3) most = Math.max(most, noise[j]);
+        if (Math.abs(u - x) <= 3 && Math.abs(v - y) <= 3) { most = Math.max(most, noise[j]); least = Math.min(least, noise[j]); }
       }
-      expect(d[i]).toBeCloseTo(nearest, 4);
       expect(top[i]).toBeCloseTo(most, 6);
+      expect(bottom[i]).toBeCloseTo(least, 6);
     }
   });
 

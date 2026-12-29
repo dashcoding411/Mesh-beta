@@ -140,43 +140,6 @@ export function near(src, weight, w, h, sigma, under = blur(weight, w, h, sigma)
   return out;
 }
 
-/** How far each pixel is from the nearest one where `on` is 0 (Felzenszwalb and Huttenlocher), in pixels. */
-export function distance(on, w, h) {
-  const far = 1e12;
-  const d = new Float64Array(w * h);
-  for (let i = 0; i < d.length; i++) d[i] = on[i] ? far : 0;
-  const m = Math.max(w, h);
-  const f = new Float64Array(m);
-  const at = new Int32Array(m);
-  const z = new Float64Array(m + 1);
-  const line = (start, step, n) => {
-    for (let q = 0; q < n; q++) f[q] = d[start + q * step];
-    let k = 0;
-    at[0] = 0;
-    z[0] = -Infinity;
-    z[1] = Infinity;
-    for (let q = 1; q < n; q++) {
-      let s = (f[q] + q * q - (f[at[k]] + at[k] * at[k])) / (2 * (q - at[k]));
-      while (s <= z[k]) { k--; s = (f[q] + q * q - (f[at[k]] + at[k] * at[k])) / (2 * (q - at[k])); }
-      k++;
-      at[k] = q;
-      z[k] = s;
-      z[k + 1] = Infinity;
-    }
-    k = 0;
-    for (let q = 0; q < n; q++) {
-      while (z[k + 1] < q) k++;
-      d[start + q * step] = (q - at[k]) * (q - at[k]) + f[at[k]];
-    }
-  };
-  for (let x = 0; x < w; x++) line(x, w, h);
-  for (let y = 0; y < h; y++) line(y * w, 1, w);
-  const out = new Float32Array(d.length);
-  const most = Math.hypot(w, h);
-  for (let i = 0; i < d.length; i++) out[i] = Math.min(most, Math.sqrt(d[i]));
-  return out;
-}
-
 // The biggest (or with `sign` -1, smallest) value within a few pixels each way.
 function closest(src, w, h, r, sign) {
   const mid = new Float32Array(src.length);
@@ -195,28 +158,10 @@ function closest(src, w, h, r, sign) {
   return out;
 }
 
-/** The biggest value within `r` pixels each way (a square), van Herk style. */
-export function highest(src, w, h, r) {
-  if (r <= 4) return closest(src, w, h, r, 1);
-  const size = 2 * r + 1;
-  const pass = (a, n, lines, step, next) => {
-    const out = new Float32Array(a.length);
-    const len = n + 2 * r;
-    const g = new Float32Array(len);
-    const b = new Float32Array(len);
-    for (let l = 0; l < lines; l++) {
-      const o = l * next;
-      const v = (i) => (i < r || i >= n + r ? -Infinity : a[o + (i - r) * step]);
-      for (let i = 0; i < len; i++) g[i] = i % size ? Math.max(g[i - 1], v(i)) : v(i);
-      for (let i = len - 1; i >= 0; i--) b[i] = (i + 1) % size && i < len - 1 ? Math.max(b[i + 1], v(i)) : v(i);
-      for (let i = 0; i < n; i++) out[o + i * step] = Math.max(b[i], g[i + 2 * r]);
-    }
-    return out;
-  };
-  return pass(pass(src, w, h, 1, w), h, w, w, 1);
-}
+/** The biggest value within `r` pixels each way (a square). For small `r`. */
+export const highest = (src, w, h, r) => closest(src, w, h, r, 1);
 /** And the smallest. */
-export const lowest = (src, w, h, r) => (r <= 4 ? closest(src, w, h, r, -1) : highest(src.map((v) => -v), w, h, r).map((v) => -v));
+export const lowest = (src, w, h, r) => closest(src, w, h, r, -1);
 
 /** The value `share` of the way up `values` in order: 0.5 is the middle one. Reorders `values`. */
 export function rank(values, share) {
@@ -300,17 +245,6 @@ export function guidedByColour([R, G, B], maps, w, h, r, eps) {
 export const pick = (values, keep) => { let n = 0; const out = new Float32Array(values.length); for (let i = 0; i < values.length; i++) if (keep(i)) out[n++] = values[i]; return out.subarray(0, n); };
 /** A map of `n` values, each worked out by index. */
 export const each = (n, f) => { const out = new Float32Array(n); for (let i = 0; i < n; i++) out[i] = f(i); return out; };
-
-/** `src` with its fine detail smoothed away and its edges kept, counting only where `weight` is: a guided filter, guided by itself. */
-export function levels(src, weight, w, h, sigma, eps) {
-  const under = blur(weight, w, h, sigma);
-  const mean = near(src, weight, w, h, sigma, under);
-  const square = near(src.map((v) => v * v), weight, w, h, sigma, under);
-  const a = each(src.length, (i) => { const v = Math.max(0, square[i] - mean[i] * mean[i]); return v / (v + eps); });
-  const b = each(src.length, (i) => mean[i] * (1 - a[i]));
-  const [A, B] = [a, b].map((f) => near(f, weight, w, h, sigma, under));
-  return each(src.length, (i) => A[i] * src[i] + B[i]);
-}
 
 /** Several maps of the same size woven into one, so a pixel's values sit together in memory. */
 export function weave(maps, w, h) {
