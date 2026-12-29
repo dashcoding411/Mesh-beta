@@ -50,8 +50,8 @@ function curve(points) {
 // The brightest stored value a print is asked about: past 1 is light the exposure pushed over.
 const WIDEST = 1.3;
 // The print's contrast, for a dim room or night, and for daylight, which keeps a little more shadow.
-const NIGHT = curve([[0, 0], [0.05, 0.022], [0.12, 0.076], [0.22, 0.177], [0.35, 0.332], [0.5, 0.518], [0.65, 0.695], [0.8, 0.852], [0.92, 0.938], [1.05, 0.982], [1.3, 1]]);
-const DAY = curve([[0, 0.004], [0.05, 0.026], [0.12, 0.085], [0.22, 0.187], [0.35, 0.338], [0.5, 0.515], [0.65, 0.68], [0.8, 0.838], [0.92, 0.932], [1.05, 0.98], [1.3, 1]]);
+const NIGHT = curve([[0, 0], [0.05, 0.024], [0.12, 0.08], [0.22, 0.181], [0.35, 0.333], [0.5, 0.518], [0.65, 0.695], [0.8, 0.852], [0.92, 0.938], [1.05, 0.982], [1.3, 1]]);
+const DAY = curve([[0, 0.022], [0.05, 0.056], [0.12, 0.112], [0.22, 0.203], [0.35, 0.342], [0.5, 0.515], [0.65, 0.68], [0.8, 0.838], [0.92, 0.932], [1.05, 0.98], [1.3, 1]]);
 const over = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
 
 // CIE Lab, for skin (what the look was measured in), and Oklab, for the rest.
@@ -89,8 +89,12 @@ function fromOklab(L, a, b) {
 }
 
 
-/** What one colour becomes in the print: red, green, blue as stored (up to WIDEST), and a stored colour out. */
-export function printColour(r, g, b, day = 0) {
+/**
+ * What one colour becomes in the print: red, green, blue as stored (up to
+ * WIDEST), and a stored colour out. `behind` is for what's behind people: a
+ * compact's daylight has paler skies and quieter greens than a phone's.
+ */
+export function printColour(r, g, b, day = 0, behind = false) {
   const f = (v) => NIGHT(Math.min(v, WIDEST)) + (DAY(Math.min(v, WIDEST)) - NIGHT(Math.min(v, WIDEST))) * day;
   const lin = [r, g, b].map(over);
   const y = luma(...lin);
@@ -113,16 +117,27 @@ export function printColour(r, g, b, day = 0) {
   C *= 1 + 0.2 * ease(0.015, 0.06, C) * (1 - ease(0.14, 0.26, C)) * (1 - 0.6 * skin) * ease(0.05, 0.25, T) * (1 - 0.6 * ease(0.86, 0.99, T));
   // Reds deep and clean, greens a touch deeper and drier.
   const red = nearHue(h, 22, 20) * ease(0.1, 0.18, C);
-  C *= 1 + 0.08 * red;
+  C *= 1 + (0.08 + 0.1 * day) * red;
   T -= 0.02 * red;
+  h += 4 * day * red;
   const green = nearHue(h, 138, 32) * ease(0.03, 0.08, C);
-  T -= 0.05 * green * ease(0.1, 0.4, T);
-  h -= 4 * green;
+  T -= 0.05 * green * ease(0.1, 0.4, T) * (1 - day);
+  h -= 4 * green * (1 - day);
+  let cream = 0;
+  if (behind) {
+    cream = day * ease(0.74, 0.92, T) * (1 - ease(0.025, 0.06, C)); // clouds and white walls
+    // A golden sky, at dusk, is more orange than yellow.
+    h -= 9 * ease(0.05, 0.3, day) * (1 - ease(0.4, 0.8, day)) * nearHue(h, 88, 24) * ease(0.02, 0.05, C) * ease(0.6, 0.78, T);
+    C *= 1 - (0.16 + 0.1 * day) * green;
+    T += 0.3 * day * green * Math.min(0, 0.46 - T);
+    const blue = day * nearHue(h, 255, 45) * ease(0.02, 0.06, C);
+    C *= 1 - 0.42 * blue;
+  }
   // Whites a touch creamy, shadows left neutral.
   const high = ease(0.55, 0.95, T) * (1 - 0.6 * ease(0.96, 1, T));
   const mids = ease(0.25, 0.55, T) * (1 - high) * (1 - skin);
-  const A = C * Math.cos(h * DEG) + 0.002 * high + 0.002 * mids;
-  const B = C * Math.sin(h * DEG) + 0.009 * high + (0.004 + 0.005 * (1 - day)) * mids;
+  const A = C * Math.cos(h * DEG) + 0.002 * high + 0.002 * mids + 0.004 * cream;
+  const B = C * Math.sin(h * DEG) + 0.009 * high + (0.004 + 0.002 * (1 - day)) * mids + 0.026 * cream;
   // A colour a screen can't show loses colour, not its hue or brightness.
   const fits = (rgb) => Math.min(...rgb) >= -1e-4 && Math.max(...rgb) <= 1.0001;
   let out = fromOklab(T, A, B);
@@ -137,13 +152,14 @@ export function printColour(r, g, b, day = 0) {
 const N = 33;
 const made = new Map();
 /** `printColour` for every pixel, looked up: an N-step cube of red, green and blue. Kept once it's made. */
-export function printTable(day = 0) {
-  if (made.has(day)) return made.get(day);
+export function printTable(day = 0, behind = false) {
+  const key = `${day}${behind}`;
+  if (made.has(key)) return made.get(key);
   const t = new Float32Array(N * N * N * 3);
   const at = (k) => (k / (N - 1)) * WIDEST;
   let i = 0;
-  for (let r = 0; r < N; r++) for (let g = 0; g < N; g++) for (let b = 0; b < N; b++) { const o = printColour(at(r), at(g), at(b), day); t[i++] = o[0]; t[i++] = o[1]; t[i++] = o[2]; }
-  made.set(day, t);
+  for (let r = 0; r < N; r++) for (let g = 0; g < N; g++) for (let b = 0; b < N; b++) { const o = printColour(at(r), at(g), at(b), day, behind); t[i++] = o[0]; t[i++] = o[1]; t[i++] = o[2]; }
+  made.set(key, t);
   return t;
 }
 /** A table's colour for r, g, b as stored (0 to WIDEST) into `out`, reading between its steps (tetrahedral). */

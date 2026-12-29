@@ -17,8 +17,8 @@
 // and lib/flashWorker.js runs this off the main thread.
 
 import { crispen } from "./detail";
-import { byteToLight, hueOf, lightness, luma, luminance, nearHue, print, printTable, stored, toLinear, toOklab } from "./filmColour";
-import { blur, clamp, each, ease, guided, rank, reader, weave } from "./filters";
+import { byteToLight, hueOf, lightness, luma, luminance, nearHue, print, printColour, printTable, stored, toLinear, toOklab } from "./filmColour";
+import { blur, clamp, each, ease, guided, pick, rank, reader, weave } from "./filters";
 import { lightPeople, peopleIn } from "./flashPeople";
 import { fieldSize } from "./outline";
 
@@ -61,6 +61,25 @@ function smaller(px, W, H) {
   return { w, h, rgb, lin, Y, lg: Y.map((v) => Math.log(Math.max(v, 0.0012))) };
 }
 
+// The room's darks. A phone lifts them or crushes them as it likes. A compact's
+// come out soft by day, whatever the scene, and by flash about as dark as they
+// were. Gives how much lighter or darker (in logs) to make each of 256 levels.
+function darksOf(Y, m, room, day, gloom) {
+  const n = Y.length;
+  const back = pick(Y, (i) => !m || m[i] < 0.05);
+  if (back.length < n * 0.04) return null;
+  const [low, pivot] = [rank(back, 0.08), rank(back, 0.65)].map((v) => Math.max(v, 0.002));
+  const wide = Math.log(low / pivot);
+  if (wide > -0.3) return null;
+  const gain = Math.exp(room.reduce((a, b) => a + b, 0) / n);
+  const printed = (y) => lightness(luma(...printColour(stored(y), stored(y), stored(y), day).map(toLinear)));
+  const to = day * 22 + (1 - day) * lightness(low) * (0.7 - 0.25 * gloom);
+  let [a, b] = [1e-4, 0.5]; // the light that prints as `to`
+  for (let i = 0; i < 18; i++) { const y = Math.sqrt(a * b); if (printed(y) < to) a = y; else b = y; }
+  const steeper = clamp((0.8 * Math.log(a / (low * gain))) / wide, -0.4, 0.55);
+  return Float32Array.from({ length: 256 }, (_, i) => clamp(steeper * Math.min(0, Math.log(Math.max(byteToLight[i], 0.0015) / pivot)), -1.3, 0.8));
+}
+
 const KNEE = luminance(65); // skin brighter than this gives way, so only what really shines goes white
 // Lamps, windows and bright sky keep most of their light when the room goes down.
 const lamps = Float32Array.from({ length: 256 }, (_, i) => ease(0.6, 0.97, i / 255));
@@ -90,7 +109,7 @@ export function develop(px, W, H, who = null, { flash = true } = {}) {
       const corner = 0.5 * (((i % w) * 2) / w - 1) ** 2 + 0.5 * ((((i / w) | 0) * 2) / h - 1) ** 2;
       return gain + (flash ? (1 - day) * (0.12 - 0.5 * corner) : 0);
     });
-    lit = { people: room, room, warm: [none, none, none], shine: none, haze: 0 };
+    lit = { people: room, room, warm: [none, none, none], shine: none, haze: 0, gloom: 0 };
   }
 
   // Punch: broad shapes stand out more, edges stay as they are, and skin hardly changes.
@@ -102,25 +121,56 @@ export function develop(px, W, H, who = null, { flash = true } = {}) {
   // Who's what for every pixel, as a line on the photo's own grey, so it follows every edge.
   const grey = each(n, (i) => luma(rgb[0][i], rgb[1][i], rgb[2][i]));
   const [edge] = them ? guided(grey, [them.m], w, h, Math.max(1, Math.round(S * 0.003)), 3e-4) : [{ a: none, b: none }];
+  // But not so closely that light on dark strands and none on bright ones evens
+  // them out: hair against grass would turn to a smudge.
+  if (them) for (let i = 0; i < n; i++) {
+    const most = 0.45 / (Math.max(Math.abs(lit.people[i] - lit.room[i]), 0.1) * Math.max(grey[i], 0.12));
+    const a1 = clamp(edge.a[i], -most, most);
+    edge.b[i] += (edge.a[i] - a1) * grey[i];
+    edge.a[i] = a1;
+  }
+
+  // By day a compact leaves the sky pale: it doesn't go down with the rest, and a
+  // deep blue one goes up. It's blue, or white and bright. Smooth, so clouds keep their shape.
+  const skyish = each(n, (i) => {
+    const [r, g, b] = [rgb[0][i], rgb[1][i], rgb[2][i]];
+    const plain = 1 - ease(0.08, 0.2, Math.max(r, g, b) - Math.min(r, g, b));
+    return (them ? 1 - them.m[i] : 1) * Math.max(ease(0.08, 0.2, b - r) * ease(0.3, 0.45, grey[i]), plain * ease(0.7, 0.82, grey[i]));
+  });
+  const [pale] = guided(grey, [blur(skyish, w, h, S * 0.01)], w, h, Math.max(2, Math.round(S * 0.012)), 2e-3);
+
+  // Bloom: what's really bright, a lamp or the sky behind somebody's hair, spills a little.
+  const m1 = them ? them.m : none;
+  const darks = darksOf(Y, them?.m, lit.room, day, lit.gloom) || none;
+  const bright = [0, 1, 2].map((c) => each(n, (i) => {
+    const y = Y[i] * Math.exp(lit.room[i] * (1 - 0.6 * ease(0.6, 0.97, grey[i])));
+    return photo.lin[c][i] * (y / Y[i]) * ease(0.5, 0.95, y) * (1 - m1[i]);
+  }));
+  const spill = bright.map((f) => { const [tight, loose] = [blur(f, w, h, S * 0.006), blur(f, w, h, S * 0.035)]; return each(n, (i) => 0.16 * tight[i] + (0.14 + 0.12 * day) * loose[i]); });
 
   crispen(px, W, H, them ? reader(weave([them.m, s], w, h), W, H) : null);
-  const table = printTable(Math.round(day * 4) / 4);
-  const back = reader(weave([lit.people, lit.room, ...lit.warm, lit.shine, punch, edge.a, edge.b, s], w, h), W, H);
-  const at = new Float32Array(10);
+  const step = Math.round(day * 4) / 4;
+  const [theirs, behind] = [printTable(step), printTable(step, true)];
+  const back = reader(weave([lit.people, lit.room, ...lit.warm, lit.shine, punch, edge.a, edge.b, s, ...spill, pale.a, pale.b], w, h), W, H);
+  const at = new Float32Array(15);
   const out = new Float32Array(3);
+  const theirsOut = new Float32Array(3);
+  const outside = ease(0.4, 0.85, day); // (a painted sky at a party isn't one)
   for (let y = 0; y < H; y++) {
     back.row(y);
     for (let x = 0; x < W; x++) {
       const j = (y * W + x) * 4;
       back.at(x, at);
-      const [people, room, red, green, blue, shine, more, ea, eb, skin] = at;
+      const [people, room, red, green, blue, shine, more, ea, eb, skin, spillR, spillG, spillB, pa, pb] = at;
       const m = ease(0.06, 0.94, (ea * px[j + 3]) / 255 + eb);
-      const lamp = room < 0 ? room * 0.75 * (1 - m) * lamps[px[j + 3]] : 0;
-      const k = Math.exp(more + room - lamp + (people - room) * m);
+      const light = px[j + 3];
+      const lamp = room < 0 ? room * 0.6 * (1 - m) * lamps[light] : 0;
+      const sky = outside > 0 ? outside * (1 - m) * ease(0.15, 0.85, (pa * light) / 255 + pb) : 0;
+      const k = Math.exp(more + (room - lamp) * (1 - sky) + (0.26 * (1 - ease(140, 205, light)) - 0.06) * sky + (people - room) * m + (darks[light] || 0) * (1 - m) * (1 - sky));
       const under = black + lit.haze * m;
-      let R = Math.max(0, byteToLight[px[j]] - under) * k * Math.exp(m * red);
-      let G = Math.max(0, byteToLight[px[j + 1]] - under) * k * Math.exp(m * green);
-      let B = Math.max(0, byteToLight[px[j + 2]] - under) * k * Math.exp(m * blue);
+      let R = Math.max(0, byteToLight[px[j]] - under) * k * Math.exp(m * red) + spillR;
+      let G = Math.max(0, byteToLight[px[j + 1]] - under) * k * Math.exp(m * green) + spillG;
+      let B = Math.max(0, byteToLight[px[j + 2]] - under) * k * Math.exp(m * blue) + spillB;
       if (skin > 0.02) {
         const now = luma(R, G, B);
         if (now > KNEE) { const down = (now / KNEE) ** (-0.56 * skin); R *= down; G *= down; B *= down; }
@@ -135,7 +185,12 @@ export function develop(px, W, H, who = null, { flash = true } = {}) {
         G += add;
         B += add * 0.95;
       }
-      print(table, stored(R), stored(G), stored(B), out);
+      const [r, g, b] = [stored(R), stored(G), stored(B)];
+      if (m < 0.998) print(behind, r, g, b, out);
+      if (m > 0.002) {
+        print(theirs, r, g, b, theirsOut);
+        for (let c = 0; c < 3; c++) out[c] = m < 0.998 ? out[c] + (theirsOut[c] - out[c]) * m : theirsOut[c];
+      }
       px[j] = out[0] * 255;
       px[j + 1] = out[1] * 255;
       px[j + 2] = out[2] * 255;

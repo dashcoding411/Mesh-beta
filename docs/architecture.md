@@ -560,15 +560,22 @@ is generated: it's arithmetic on the camera's own pixels, on the device.
   the further it is from them, so there's no line round anyone. A shine that's
   already on their skin is drawn out; none is drawn on.
 - `lib/filmColour.js` is the print: one contrast curve and one set of colours for
-  everything in the photo, worked out once as a table and looked up per pixel.
-  Skin is kept to a natural hue and only so much colour, or it looks fake-tanned.
+  the photo, worked out once as a table and looked up per pixel. Skin is kept to a
+  natural hue (rosier on fair people, more golden on dark-haired ones) and only so
+  much colour, or it looks fake-tanned. What's behind people has its own table, as
+  a compact's daylight has creamier clouds, paler skies and quieter greens.
+- **Day and night are developed differently**, sliding from one to the other by how
+  much daylight there is (`daylight`). By day blacks are a little soft, the sky
+  doesn't go down with the rest, and reds are richer. By flash black clothes and
+  dark walls stay properly black, and the dimmer the faces were, the darker the
+  room goes (`gloom`). `darksOf` keeps the room's darks where each should be.
 - `lib/flash.js` puts them together and does every pixel. `lib/filters.js` has the
   blurs and edge-following filters they share.
 
 The numbers were tuned on before-and-after pairs of the look, and on photos from
 real compact cameras with the flash on. Things that were tried and looked bad:
 painting shine where a flash would put it, developing skin, hair, clothes and room
-each their own way, and turning blue skies pale. Change the numbers
+each their own way, and lifting blacks at night. Change the numbers
 with photos of people beside you, dark and pale skin both, and groups:
 faces are small there, and eyes are the first thing to go wrong. Look at someone
 from behind at night too: if the outline misses half of them, only half gets

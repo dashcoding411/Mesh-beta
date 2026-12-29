@@ -176,7 +176,7 @@ describe("the Rolls flash", () => {
     expect(out[8]).toBeLessThan(light(paint({ ...dim, room: [150, 150, 150] }), 8, 74, 1)); // and it is darker
   });
 
-  it("keeps a blue sky blue", () => {
+  it("leaves a blue sky pale, but still blue", () => {
     const px = new Uint8ClampedArray(W * H * 4);
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) px.set(y < 140 ? [118 + y * 0.2, 168 + y * 0.15, 232] : [80, 120, 60], (y * W + x) * 4);
     const before = lab(px, 90, 40);
@@ -184,13 +184,23 @@ describe("the Rolls flash", () => {
     const after = lab(px, 90, 40);
     expect(Math.abs(after[0] - before[0])).toBeLessThan(18);
     expect(Math.abs(hue(after) - hue(before))).toBeLessThan(20);
-    expect(Math.hypot(after[1], after[2])).toBeGreaterThan(Math.hypot(before[1], before[2]) * 0.8);
+    const [was, is] = [before, after].map(([, a, b]) => Math.hypot(a, b));
+    expect(is).toBeGreaterThan(was * 0.35);
+    expect(is).toBeLessThan(was);
   });
 
   it("darkens a bright room more than a dim one, and never to solid black", () => {
     const drop = (room) => { const c = { ...dim, room }; return Math.log(luma(...[0, 1, 2].map((k) => toLinear(paint(c)[(60 * W + 20) * 4 + k] / 255))) / luma(...[0, 1, 2].map((k) => toLinear(lit(c)[(60 * W + 20) * 4 + k] / 255)))); };
     expect(drop([150, 144, 136])).toBeGreaterThan(drop([60, 56, 52]) + 0.1);
     expect(light(lit({ ...dim, room: [30, 28, 26] }), 20, 60)).toBeGreaterThan(1);
+  });
+
+  it("keeps black clothes black at night, and a daylight photo's blacks a little soft", () => {
+    const night = { ...dim, clothes: [16, 16, 18] };
+    expect(light(lit(night), 90, 205)).toBeLessThan(6);
+    // Grass and trees with something nearly black among them.
+    const outside = { room: (x, y) => (y > 200 && x < 40 ? [10, 12, 9] : [80, 120, 60]), skin: [120, 86, 70], hair: [60, 44, 34], clothes: [120, 48, 48] };
+    expect(light(lit(outside), 18, 222)).toBeGreaterThan(5);
   });
 
   it("only exposes a photo the phone's own flash lit: one exposure, nobody relit", () => {

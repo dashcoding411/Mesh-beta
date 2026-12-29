@@ -107,7 +107,8 @@ function shadeOnCloth(cloth, { lin, Y, lg, w, h }, wide) {
  * adding is brightening: `people` is how much more they get and `room`
  * everything else, `warm` the change to its red, green and blue on people, and
  * `shine` what to add where skin shines. `haze` is a veil over people with the
- * light behind them, which a flash would drown out. `black` is the photo's own.
+ * light behind them, which a flash would drown out, and `gloom` is 1 where the
+ * flash is nearly all the light there is. `black` is the photo's own.
  */
 export function lightPeople({ m, s, hair, skin, rest, head, gold }, photo, { day, real, black }) {
   const { w, h, lin, lg } = photo;
@@ -130,18 +131,21 @@ export function lightPeople({ m, s, hair, skin, rest, head, gold }, photo, { day
   const strands = pick(lg, (i) => hair[i] * m[i] > 0.6);
   const fair = strands.length > 60 ? ease(-2.2, -0.6, rank(strands, 0.5) - middle) : 0.4;
   const deep = (1 - fair) * (0.55 + 0.45 * ease(1.35, 1.9, rank(pick(gold, (i) => s[i] > 0.6), 0.5)));
-  const to = (real ? 67 : 66 - 6 * day) - 12 * deep;
+  const to = (real ? 67 : 66 - 6 * day) - 14 * deep;
   const gain = Math.log(clamp(lightFor(Math.exp(middle), whites, to), 0.7, 5.6 - 2.2 * ease(20, 34, was)));
 
   // What the room keeps of its own. A real flash has mostly seen to that, but a
   // phone opens a dark room up again, so that much goes back.
   const behind = pick(lg, (i) => m[i] < 0.05);
   const back = behind.length > n * 0.04 ? behind.reduce((a, b) => a + b, 0) / behind.length : middle - 1;
-  const settled = (L) => Math.log(luminance(L)); // where a dim room ends up
+  const settled = (L) => Math.log(luminance(L));
+  const gloom = (1 - day) * (1 - ease(34, 46, was)); // faces this dark mean the flash is nearly all the light there is, and the room goes dark
+  const level = lightness(Math.exp(back));
+  const byDay = settled(level - 13 * ease(36, 62, level)) - back; // a bright day goes down, a shady garden doesn't
   const wanted = real
     ? gain + (1 - day) * Math.min(0, settled(21) - Math.max(back + gain, settled(1)))
-    : Math.min(Math.log(0.95), (1 - day) * Math.min(Math.log(0.85), settled(23) - back) + day * Math.log(0.68));
-  const far = Math.max(wanted, gain - (real ? 1.1 : 2.1), Math.log(0.4));
+    : Math.min(Math.log(0.97), (1 - day) * Math.min(Math.log(0.85), settled(23 - 7 * gloom) - back) + day * byDay);
+  const far = Math.max(wanted, gain - (real ? 1.1 : 2.1 + 0.8 * gloom), Math.log(0.4 - 0.22 * gloom));
   const beside = real ? gain : gain - 0.74 * (gain - far); // right behind them
   const about = blur(m, w, h, S * 0.07);
   const most = about.reduce((a, b) => Math.max(a, b), 0.05);
@@ -156,7 +160,7 @@ export function lightPeople({ m, s, hair, skin, rest, head, gold }, photo, { day
   const heads = each(n, (i) => head[i] * m[i]);
   const onHead = blur(heads, w, h, wide * 0.6);
   const fine = blur(lg, w, h, S * 0.0022);
-  const broadly = near(lg, each(n, (i) => s[i] + 0.002 * m[i]), w, h, wide * 2.4);
+  const broadly = near(lg, each(n, (i) => s[i] + 0.002 * m[i]), w, h, wide * 1.3);
   const plain = each(n, (i) => s[i] * (1 - 0.98 * (1 - ease(-1, -0.45, fine[i] - broadly[i])) * ease(0.05, 0.3, onHead[i])));
   const skins = each(n, (i) => plain[i] + 0.002 * m[i]);
   const around = near(lg, skins, w, h, wide);
@@ -172,6 +176,8 @@ export function lightPeople({ m, s, hair, skin, rest, head, gold }, photo, { day
   const cloth = each(n, (i) => rest[i] * m[i]);
   const clothLight = near(lg, cloth.map((v) => v + 5e-4), w, h, S * 0.012);
   const folds = real ? null : shadeOnCloth(cloth, photo, wide);
+  const [close1, broad1] = [0.4, 1.7].map((k) => near(lg, skins, w, h, wide * k));
+  const form = each(n, (i) => close1[i] - broad1[i]); // the shape light gives an arm
   // (A photo a flash really lit has one exposure for everything, but for a little of that on skin.)
   const people = each(n, (i) => {
     if (m[i] < 0.003) return gain;
@@ -186,7 +192,10 @@ export function lightPeople({ m, s, hair, skin, rest, head, gold }, photo, { day
       const fairHere = ease(-2, -0.7, hairLight[i] - skinLight[i]) * ease(0.3, 0.7, hairGold[i] / Math.max(skinGold[i], 0.3));
       const lit = clamp(lg[i] - middle + 0.5, 0, 1.2) * (1 - fairHere);
       onHair = (gain > 0 ? gain * (0.4 + 0.5 * fairHere) : gain) * (1 - 0.8 * lit);
-      onCloth = gain * (0.45 + 0.45 * ease(-2.7, -1.3, clothLight[i] - middle)) + 0.85 * evenly(folds[i]) * (1 - ease(0.1, 0.5, onHead[i]));
+      const black = 1 - ease(-2.1, -1, clothLight[i] - middle);
+      onCloth = gain * (0.9 - 0.85 * black) + 0.85 * evenly(folds[i]) * (1 - black) * (1 - ease(0.1, 0.5, onHead[i]));
+      // Arms and shoulders keep their roundness, a little more of it than they had.
+      onSkin += 0.6 * (1 - gloom) * clamp(form[i], -0.3, 0.3) * (1 - ease(0.05, 0.4, onHead[i]));
       less = (0.4 - 0.24 * clamp((1.4 * byHead[i]) / strongest)) * (1 - ease(0.15, 0.6, onHead[i])) * clamp(1.4 * gain); // further from their faces
     }
     return (onSkin * skin[i] + onHair * hair[i] + onCloth * rest[i]) / (skin[i] + hair[i] + rest[i] + 1e-4) - less;
@@ -210,7 +219,7 @@ export function lightPeople({ m, s, hair, skin, rest, head, gold }, photo, { day
     const C = Math.hypot(a, b);
     let hue = hueOf(a, b);
     if (hue < -110) hue += 360;
-    const natural = C < 6 ? 52 : clamp(hue, 49 - 7 * fair, 58);
+    const natural = C < 6 ? 50 : clamp(hue, 51 - 13 * fair, 58 - 8 * fair); // golden on dark-haired people, rosy on fair ones
     const kept = clamp(C, 22, 34);
     const rich = kept + (31 - kept) * ease(4, 40, natural - hue);
     const o = fromLab(L, rich * Math.cos(natural * DEG), rich * Math.sin(natural * DEG)).map((v) => clamp(v));
@@ -250,5 +259,5 @@ export function lightPeople({ m, s, hair, skin, rest, head, gold }, photo, { day
 
   const darkest = Math.exp(rank(pick(fine, (i) => m[i] > 0.9), 0.03));
   const haze = real ? 0 : clamp(darkest * 0.85 - black, 0, 0.012) * ease(Math.log(1.4), Math.log(2.8), gain);
-  return { people, room, warm, shine, haze };
+  return { people, room, warm, shine, haze, gloom };
 }
