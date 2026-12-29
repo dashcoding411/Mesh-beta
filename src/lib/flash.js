@@ -248,7 +248,7 @@ export function develop(px, W, H, who = null, { flash = true } = {}) {
   });
 
   // The photo itself, cleaned and made crisp first (lib/detail.js).
-  const { lacks } = crispen(px, W, H, people ? reader(weave([people.m, people.plain], w2, h2), W, H) : null);
+  const { lacks } = crispen(px, W, H, people ? reader(weave([people.m, people.plain], w2, h2), W, H) : null, lit ? lit.dark : 0);
   // A soft photo's skin and hair come out smooth as wax. The finest film's grain,
   // too fine to see as grain, reads as texture instead.
   const fineGrain = 1.5 * lacks;
@@ -289,6 +289,7 @@ export function develop(px, W, H, who = null, { flash = true } = {}) {
         fine.at(x, fv);
         const grey = px[j + 3] / 255; // cleaned: speckle mustn't decide what's hair and what's skin
         m = ease(0.05, 0.95, fv[0] * grey + fv[1]);
+        if (lit.from) m = ease(lit.from, 1, m);
         if (fv[8] > 0.004 || fv[9] > 0.004) {
           sides.row(y);
           sides.at(x, ev);
@@ -296,11 +297,10 @@ export function develop(px, W, H, who = null, { flash = true } = {}) {
             // Darker than the wall and than them: a shadow on somebody, which this can't tell from the wall.
             const wall = luma(ev[3], ev[4], ev[5]);
             const sure = light < wall && luma(ev[0], ev[1], ev[2]) > wall ? ease(0.45, 0.9, light / wall) : 1;
-            m += (sharePerson(o[0], o[1], o[2], ev, 0, 3) - m) * fv[8] * sure;
+            m += (sharePerson(o[0], o[1], o[2], ev, 0, 3, lit.from) - m) * fv[8] * sure;
           }
-          if (fv[9] > 0.004) m += (Math.min(m, sharePerson(o[0], o[1], o[2], ev, 6, 9)) - m) * Math.min(1, fv[9]);
+          if (fv[9] > 0.004) m += (Math.min(m, sharePerson(o[0], o[1], o[2], ev, 6, 9, lit.from)) - m) * Math.min(1, fv[9]);
         }
-        if (lit.from) m = ease(lit.from, 1, m);
         if (m > 0.004) {
           s = clamp(fv[2] * grey + fv[3]) * m;
           hr = Math.min(m - s, clamp(fv[4] * grey + fv[5]) * m);

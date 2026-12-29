@@ -156,10 +156,14 @@ function outlineOf(m0, maps, lin, small, w, h, w2, h2) {
     colours: weave([...F.c, ...B.c, ...H.c, ...B.wide.c], w2, h2),
   };
 }
-/** How much of the light in a pixel (linear r, g, b) comes from the person's side of the line: colours `v[f]` over `v[k]`. */
-export function sharePerson(r, g, b, v, f, k) {
+/**
+ * How much of the light in a pixel (linear r, g, b) comes from the person's side
+ * of the line: colours `v[f]` over `v[k]`. Less than `from` of a pixel isn't them.
+ */
+export function sharePerson(r, g, b, v, f, k, from = 0) {
   const [d0, d1, d2] = [v[f] - v[k], v[f + 1] - v[k + 1], v[f + 2] - v[k + 2]];
-  const a = clamp(((r - v[k]) * d0 + (g - v[k + 1]) * d1 + (b - v[k + 2]) * d2) / (d0 * d0 + d1 * d1 + d2 * d2 + 1e-6));
+  let a = clamp(((r - v[k]) * d0 + (g - v[k + 1]) * d1 + (b - v[k + 2]) * d2) / (d0 * d0 + d1 * d1 + d2 * d2 + 1e-6));
+  if (from) a = ease(from, 1, a);
   return clamp((a * luma(v[f], v[f + 1], v[f + 2])) / Math.max(luma(r, g, b), 1e-4));
 }
 
@@ -606,6 +610,7 @@ export function lightPeople({ maps, m0, lin, grey, small, w, h, w2, h2, day, ope
   const settled = guided(grey, [all, skin0, hair0], w, h, Math.max(1, Math.round(S * 0.0025)), 2e-4);
   return {
     bg,
+    dark: ease(4, 9, times), // how much of a nearly black photo it was
     edge,
     // Where the outline starts to count. The more they're lit and the room isn't,
     // the more its faintest edge would show, as a pale ring round them.

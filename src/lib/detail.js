@@ -105,10 +105,11 @@ function colours(px, Y, W, H, r, eps) {
  * Cleans and sharpens RGBA pixels in place. `who`, if there's anyone in it, is a
  * reader (lib/filters.js) of two maps: how much of a pixel is a person, and how
  * much is plain skin. What's behind them is cleaned but hardly sharpened, so
- * they stand out from it. Leaves the light of each pixel, cleaned but not
- * sharpened, in its alpha.
+ * they stand out from it. `dark` is how much of a nearly black photo this is, 0
+ * to 1: light brings up the noise in those most, so skin's cleaned harder. Leaves
+ * the light of each pixel, cleaned but not sharpened, in its alpha.
  */
-export function crispen(px, W, H, who = null) {
+export function crispen(px, W, H, who = null, dark = 0) {
   const Y = new Float32Array(W * H);
   for (let i = 0, j = 0; i < Y.length; i++, j += 4) Y[i] = 0.299 * px[j] + 0.587 * px[j + 1] + 0.114 * px[j + 2];
   const { noise, soft } = measure(Y, W, H);
@@ -150,7 +151,7 @@ export function crispen(px, W, H, who = null) {
         const j = t | 0;
         const sigma = limit[k][j] + (limit[k][Math.min(TONES - 1, j + 1)] - limit[k][j]) * (t - j);
         under[v] = (strict * sigma) ** 2;
-        more[v] = (strict * sigma * (1 + 0.5 * ease(0.4, 1, sigma))) ** 2 - under[v];
+        more[v] = (strict * sigma * (1 + (0.5 + 1.4 * dark) * ease(0.4 - 0.3 * dark, 1 - 0.4 * dark, sigma))) ** 2 - under[v];
       }
       const [strong, less] = [boost[k] - 1, Math.min(boost[k], k ? 1 : 1.35) - boost[k]];
       for (let i = 0; i < n; i++) {
