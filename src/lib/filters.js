@@ -117,8 +117,8 @@ export function enlarge(src, w, h, tw, th) {
 /** A blur close to a Gaussian of `sigma` pixels. Wide ones are worked out on a smaller copy. */
 export function blur(src, w, h, sigma) {
   if (!(sigma > 0.2)) return Float32Array.from(src);
-  if (sigma >= 8 && Math.min(w, h) > 24) {
-    const k = Math.min(Math.floor(sigma / 4), Math.floor(Math.min(w, h) / 12));
+  if (sigma >= 5 && Math.min(w, h) > 24) {
+    const k = Math.min(Math.floor(sigma / 2.5), Math.floor(Math.min(w, h) / 12));
     if (k >= 2) {
       const [tw, th] = [Math.ceil(w / k), Math.ceil(h / k)];
       const s = (sigma * tw) / w;
@@ -177,8 +177,27 @@ export function distance(on, w, h) {
   return out;
 }
 
+// The biggest (or with `sign` -1, smallest) value within a few pixels each way.
+function closest(src, w, h, r, sign) {
+  const mid = new Float32Array(src.length);
+  const out = new Float32Array(src.length);
+  for (let y = 0, o = 0; y < h; y++, o += w) for (let x = 0; x < w; x++) {
+    let v = -Infinity;
+    for (let i = o + (x < r ? 0 : x - r), e = o + (x + r >= w ? w - 1 : x + r); i <= e; i++) { const s = sign * src[i]; if (s > v) v = s; }
+    mid[o + x] = v;
+  }
+  for (let y = 0, o = 0; y < h; y++, o += w) {
+    const [from, to] = [Math.max(0, y - r), Math.min(h - 1, y + r)];
+    out.set(mid.subarray(from * w, from * w + w), o);
+    for (let j = from + 1; j <= to; j++) for (let x = 0, i = j * w, k = o; x < w; x++, i++, k++) if (mid[i] > out[k]) out[k] = mid[i];
+    if (sign < 0) for (let k = o, e = o + w; k < e; k++) out[k] = -out[k];
+  }
+  return out;
+}
+
 /** The biggest value within `r` pixels each way (a square), van Herk style. */
 export function highest(src, w, h, r) {
+  if (r <= 4) return closest(src, w, h, r, 1);
   const size = 2 * r + 1;
   const pass = (a, n, lines, step, next) => {
     const out = new Float32Array(a.length);
@@ -197,7 +216,7 @@ export function highest(src, w, h, r) {
   return pass(pass(src, w, h, 1, w), h, w, w, 1);
 }
 /** And the smallest. */
-export const lowest = (src, w, h, r) => highest(src.map((v) => -v), w, h, r).map((v) => -v);
+export const lowest = (src, w, h, r) => (r <= 4 ? closest(src, w, h, r, -1) : highest(src.map((v) => -v), w, h, r).map((v) => -v));
 
 /** The value `share` of the way up `values` in order: 0.5 is the middle one. Reorders `values`. */
 export function rank(values, share) {

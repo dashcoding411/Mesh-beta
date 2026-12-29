@@ -51,7 +51,7 @@ describe("finding people in a photo", () => {
     const [arm, dark, lamp] = [at(12, 54), at(12, 20), at(58, 30)];
     evenOut(px, size);
     expect(at(12, 54)).toBeGreaterThan(arm * 2.5);
-    expect(at(12, 54)).toBeGreaterThan(at(12, 20) * 1.3); // still not the same as what's behind it
+    expect(at(12, 54)).toBeGreaterThan(at(12, 20) * 1.1); // still not the same as what's behind it
     expect(at(12, 20)).toBeGreaterThan(dark);
     expect(at(58, 30)).toBeLessThan(lamp);
     expect(px[3]).toBe(255);

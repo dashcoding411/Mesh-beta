@@ -56,7 +56,7 @@ export async function loadFinder(tf, { json, bin }) {
  * A small copy of a square of the photo for the model to look at. The square
  * may reach past the photo's edges, which come out black. `even` evens out its
  * light: dark corners open up and lamps are held back, so an arm that's deep in
- * shade is still seen.
+ * shade, or black hair at night, is still seen.
  */
 export function peek(source, box, even = false, size = SIZE) {
   const c = document.createElement("canvas");
@@ -77,14 +77,14 @@ export function peek(source, box, even = false, size = SIZE) {
   return c;
 }
 
-/** Evens out the light in the RGBA pixels of a `size` x `size` picture, in place. */
+/** Evens out the light in the RGBA pixels of a `size` x `size` picture, in place, and opens up its shadows. */
 export function evenOut(p, size) {
   const light = new Float32Array(size * size);
   for (let i = 0, j = 0; i < light.length; i++, j += 4) light[i] = (0.299 * p[j] + 0.587 * p[j + 1] + 0.114 * p[j + 2]) / 255;
   const about = blur(light, size, size, size * 0.08);
   for (let i = 0, j = 0; i < light.length; i++, j += 4) {
     const k = clamp((0.42 / (about[i] + 0.02)) ** 0.85, 0.55, 5);
-    p[j] *= k; p[j + 1] *= k; p[j + 2] *= k;
+    for (let c = 0; c < 3; c++) p[j + c] = 255 * clamp((p[j + c] * k) / 255) ** 0.4;
   }
 }
 

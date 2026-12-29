@@ -527,10 +527,10 @@ camera that fails once isn't asked again until it's reopened. iPhones play
 their own shutter sound for a flash still, so Mesh skips its own.
 
 Then `developFrame` makes the look: a photo from a digicam with its flash on.
-People are hit by hard, warm light and the room drops back behind them, clean
-and with **no grain**. A phone's flash is weak and often isn't there at all, so
-most of that light is worked out. No pixel is generated: it's arithmetic on the
-camera's own pixels, on the device.
+People are hit by hard, warm light, glossy where a flash would shine, and the
+room drops back behind them, crisp and clean with **no visible grain**. A phone's
+flash is weak and often isn't there at all, so most of that light is worked out.
+No pixel is generated: it's arithmetic on the camera's own pixels, on the device.
 
 - `lib/people.js` finds who to light. One small model (Google's MediaPipe
   Selfie Multiclass Segmentation, Apache 2.0, 4 MB in `src/assets/people`,
@@ -538,35 +538,51 @@ camera's own pixels, on the device.
   people and which of it is hair, skin or clothes, and does nothing else. It
   runs on the TensorFlow.js the image checker already uses, and sees 256 x 256
   pixels at a time, so it looks at the whole photo, then closer at anyone small,
-  then at each head. A closer look that contradicts the one before is dropped.
+  then at each head. A dark square is looked at twice, the second time with its
+  shadows opened right up (`evenOut`), or black hair at night isn't seen. A closer
+  look that contradicts the one before is dropped.
 - `lib/outline.js` puts the looks together and settles them on the photo's own
   edges.
+- `lib/detail.js` cleans and sharpens the photo first, as light brings up noise:
+  layer by layer, whatever's no stronger than the noise in its flattest parts
+  goes, then what's left is brought up to what a sharp photo has, people more
+  than what's behind them, with no halos.
+- `lib/faces.js` finds eyes, nose and mouth, for where the shine goes. It isn't a
+  model: it tries one pattern (two dark spots, a bright ridge, a dark line) at
+  each place, size and tilt in the skin the outline found. For sunglasses or a
+  face from the side it goes by the shape of the skin, and shines less.
 - `lib/flashPeople.js` works out what the light does to people, in linear light.
-  How much: enough to bring skin to where a flash leaves it, judged against the
-  brightest thing they're wearing, so dark skin stays dark, and two people keep
-  the difference between them. Then one rule for shade and for patches of sun:
+  How much: enough to bring skin to where a flash leaves it (lighter at night
+  than by day, and on fair people than dark), judged against the brightest thing
+  they're wearing, so dark skin stays dark, and two people keep the difference
+  between them. Then one rule for shade and for patches of sun:
   now that most of the light is the same everywhere, only what's left of the
   room's still differs. (On a face, nothing smaller than an eye counts as shade.)
   It's strongest on faces and falls off down the body, it's white in place of
-  whatever colour the room threw on them, and dark hair and black clothes give
-  little of it back. Skin's own lights are drawn out into a gleam along one
-  curve (`GLEAM`), with no hard edge. Where hair meets the wall, each pixel's
-  share of light from either side is worked out (`sharePerson`), so there's no
-  glow round anyone.
+  whatever colour the room threw on them (a white shirt under yellow lamps comes
+  out white), and dark hair and black clothes give little of it back. Skin's own
+  lights are drawn out into a gleam along one curve (`GLEAM`), and on top goes the
+  flash's reflection: small, near white, broken up by pores (`SHINES` says where
+  on a face, and the photo's own light and shade how strongly). Where hair meets
+  the wall, each pixel's share of light from either side is worked out
+  (`sharePerson`), so there's no glow round anyone.
 - `lib/flash.js` puts the photo together: the room keeps what an exposure for the
-  flash would leave it, lamps hold their light and get a warm glow, and a compact
-  camera's bit of sharpening goes on last. A photo the phone's flash lit well
-  already has most of this, and gets little.
+  flash would leave it, lamps hold their light and get a warm glow, and a
+  soft photo's skin gets a trace of film texture, too fine to see as grain, so it
+  isn't waxy. By day the darks behind people settle where a flash photo has them.
+  A photo the phone's flash lit well already has most of this, and gets little.
 - `lib/sky.js` finds a blue daytime sky, which goes pale, and `lib/filmColour.js`
   has the colour: a contrast curve, skin as colourful as its brightness calls
-  for with each person's own colour kept, creamy highlights, golden lamps at
-  night, darker greens.
+  for with each person's own colour kept (rosier on fair people, more golden on
+  dark-haired ones and on arms), creamy highlights, golden lamps at night, darker
+  greens, vivid reds.
 
 The numbers were tuned by measuring before-and-after pairs of the look; change
 them with photos of people beside you, dark and pale skin both, and groups:
-faces are small there, and eyes are the first thing to go wrong. `flash.test.js`
-holds the parts that matter (dark skin isn't bleached, eyes stay dark, no ring
-round heads, no grain).
+faces are small there, and eyes are the first thing to go wrong. Look at someone
+from behind at night too: if the outline misses half of them, only half gets
+lit. `flash.test.js` holds the parts that matter (dark skin isn't bleached, eyes
+stay dark, no ring round heads, no grain).
 
 It takes a few seconds, so it happens in the background, one shot after another
 (`queueShot` takes the promise), with the pixels worked on in

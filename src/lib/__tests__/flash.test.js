@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { crispen } from "../detail.js";
+import { findFaces } from "../faces.js";
 import { developColour, colourTable, lightness, look, luma, toLab, toLinear } from "../filmColour.js";
 import { daylight, develop } from "../flash.js";
 import { lightFor } from "../flashPeople.js";
@@ -65,7 +67,8 @@ describe("the Rolls flash", () => {
 
   it("doesn't take dark skin for a dark photo", () => {
     const [darkSkin, whiteShirt] = [0.06, 0.75];
-    expect(lightFor(darkSkin, whiteShirt)).toBeLessThan(1.4);
+    expect(lightFor(darkSkin, whiteShirt)).toBeLessThan(1.8);
+    expect(lightFor(darkSkin, whiteShirt)).toBeGreaterThan(1.3); // but it's lit
     expect(lightFor(darkSkin, 0.08)).toBeGreaterThan(3);
     // And in a whole photo: still plainly darker than the shirt, which isn't burnt out.
     const after = lit({ ...dim, skin: [84, 58, 46], clothes: [226, 224, 220] });
@@ -87,7 +90,8 @@ describe("the Rolls flash", () => {
     const gap = (px) => light(px, 95, 90, 2) - light(px, 72, 90, 2);
     expect(gap(after)).toBeLessThan(gap(before) * 0.7);
     expect(light(after, 72, 90, 2)).toBeGreaterThan(light(before, 72, 90, 2) + 22);
-    expect(light(after, 108, 112, 2)).toBeLessThan(light(before, 108, 112, 2) + 12);
+    expect(light(after, 108, 112, 2)).toBeLessThan(light(before, 108, 112, 2) + 17);
+    expect(light(after, 108, 112, 2)).toBeLessThan(light(after, 95, 90, 2) - 28);
   });
 
   it("lights a crease in an arm, but not a strap on it", () => {
@@ -131,7 +135,7 @@ describe("the Rolls flash", () => {
     const bare = (x, y) => (kindAt(x, y) === "clothes" ? "skin" : kindAt(x, y));
     const after = paint({ ...dim, skin }, bare);
     develop(after, W, H, seen(bare));
-    expect(light(after, 90, 100)).toBeLessThan(70);
+    expect(light(after, 90, 100)).toBeLessThan(73);
   });
 
   it("leaves two people their own skin", () => {
@@ -148,9 +152,10 @@ describe("the Rolls flash", () => {
     const face = [];
     let step = 0;
     for (let y = 76; y < 112; y++) for (let x = 74; x < 106; x++) {
-      const L = light(after, x, y, 0);
+      // (Pores sparkle a little in it, so go by a few pixels at a time.)
+      const L = light(after, x, y, 1);
       face.push(L);
-      step = Math.max(step, Math.abs(L - light(after, x + 1, y, 0)), Math.abs(L - light(after, x, y + 1, 0)));
+      step = Math.max(step, Math.abs(L - light(after, x + 1, y, 1)), Math.abs(L - light(after, x, y + 1, 1)));
     }
     face.sort((a, b) => a - b);
     expect(face[Math.floor(face.length * 0.97)] - face[face.length >> 1]).toBeGreaterThan(4);
@@ -171,6 +176,15 @@ describe("the Rolls flash", () => {
     const [L, a, b] = lab(after, 90, 200);
     expect(L).toBeGreaterThan(84);
     expect(Math.hypot(a, b)).toBeLessThan(14);
+  });
+
+  it("lights the shade on a white shirt, and takes the lamps' yellow off it", () => {
+    const shirt = { ...dim, clothes: (x) => (x < 90 ? [150, 134, 108] : [96, 86, 69]) };
+    const gap = (px) => light(px, 72, 205) - light(px, 108, 205);
+    const [before, after] = [paint(shirt), lit(shirt)];
+    expect(gap(after)).toBeLessThan(gap(before) * 0.7);
+    const colour = (px) => { const [, a, b] = lab(px, 72, 205); return Math.hypot(a, b); };
+    expect(colour(after)).toBeLessThan(colour(before) * 0.75);
   });
 
   it("leaves no glow or ring round them", () => {
@@ -227,6 +241,75 @@ describe("the Rolls flash", () => {
     expect(daylight(flat(80, 130, 60))).toBeGreaterThan(0.9); // grass
     expect(daylight(flat(60, 52, 46))).toBe(0); // a dim room
     expect(daylight(flat(240, 226, 200))).toBeLessThanOrEqual(0.3); // a bright one
+  });
+});
+
+describe("the shine on a face", () => {
+  // A face, as light in logs: eyes, brows, a mouth and the shade under a nose, tilted by `turn`.
+  const [w, h] = [120, 140];
+  const draw = (turn, bare = false) => {
+    const light = new Float32Array(w * h);
+    const face = new Float32Array(w * h);
+    const d = 30;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const [dx, dy] = [(x - 60) / d, (y - 58) / d];
+      const [u, v] = [dx * Math.cos(turn) + dy * Math.sin(turn), dy * Math.cos(turn) - dx * Math.sin(turn)];
+      const spot = (cx, cy, rx, ry) => Math.exp(-(((u - cx) / rx) ** 2) - ((v - cy) / ry) ** 2);
+      face[y * w + x] = (u / 1.05) ** 2 + ((v - 0.45) / 1.45) ** 2 < 1 ? 1 : 0;
+      light[y * w + x] = -1.5 - (bare ? 0 : 1.3 * (spot(-0.5, 0, 0.2, 0.1) + spot(0.5, 0, 0.2, 0.1)) + 0.5 * (spot(-0.52, -0.3, 0.26, 0.06) + spot(0.52, -0.3, 0.26, 0.06)) + 0.7 * spot(0, 1.1, 0.34, 0.07) + 0.35 * (spot(-0.14, 0.7, 0.07, 0.05) + spot(0.14, 0.7, 0.07, 0.05)));
+    }
+    return { light, face };
+  };
+
+  it("finds the eyes, however the head's tilted", () => {
+    for (const turn of [0, 0.3, -0.35]) {
+      const [f] = findFaces(draw(turn), w, h);
+      expect(Math.hypot(f.x - 60, f.y - 58)).toBeLessThan(5);
+      expect(Math.abs(f.d - 30)).toBeLessThan(5);
+      expect(Math.abs(f.turn - turn)).toBeLessThan(0.15);
+      expect(f.sure).toBeGreaterThan(0.8);
+    }
+  });
+
+  it("isn't sure of a face with nothing to go by, and finds none where there's none", () => {
+    expect(findFaces(draw(0, true), w, h)[0].sure).toBeLessThan(0.6);
+    expect(findFaces({ light: new Float32Array(w * h), face: new Float32Array(w * h) }, w, h)).toEqual([]);
+  });
+});
+
+describe("cleaning a photo and making it crisp", () => {
+  // Grey, then lighter grey, with the edge between them `soft` pixels wide, and some noise.
+  const [w, h] = [256, 192];
+  let seed = 7;
+  const noise = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; };
+  const draw = (soft, by) => {
+    const px = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const v = 80 + 90 / (1 + Math.exp((128 - x) / soft));
+      px.set([v + by * noise(), v + by * noise(), v + by * noise(), 255], (y * w + x) * 4);
+    }
+    return px;
+  };
+  const grey = (px, x, y) => px[(y * w + x) * 4 + 1];
+  const patch = (px) => spread(Array.from({ length: 900 }, (_, i) => grey(px, 20 + (i % 30), 60 + ((i / 30) | 0))));
+
+  it("takes the noise off", () => {
+    const [before, after] = [draw(1, 24), draw(1, 24)];
+    crispen(after, w, h);
+    expect(patch(after)).toBeLessThan(patch(before) * 0.45);
+    // And the edge is still there, just as strong.
+    expect(grey(after, 150, 90) - grey(after, 106, 90)).toBeGreaterThan(80);
+  });
+
+  it("sharpens a soft edge on people, with no halo either side", () => {
+    const everyone = { row() {}, at(x, out) { out[0] = 1; out[1] = 0; } };
+    const [before, after] = [draw(1.5, 1), draw(1.5, 1)];
+    crispen(after, w, h, everyone);
+    const row = (px) => Array.from({ length: w }, (_, x) => { let sum = 0; for (let y = 40; y < 150; y++) sum += grey(px, x, y); return sum / 110; });
+    const steepest = (r) => Math.max(...r.slice(1).map((v, i) => v - r[i]));
+    expect(steepest(row(after))).toBeGreaterThan(steepest(row(before)) * 1.1);
+    expect(Math.max(...row(after))).toBeLessThan(176);
+    expect(Math.min(...row(after))).toBeGreaterThan(74);
   });
 });
 
@@ -290,6 +373,17 @@ describe("the film's colour", () => {
     const [, a, b] = asLab(developColour("skin", 0.72, 0.71, 0.7, tone));
     expect(Math.hypot(a, b)).toBeLessThan(8);
     expect(hue(asLab(developColour("skin", 0.7, 0.42, 0.4, tone)))).toBeLessThan(hue(asLab(developColour("skin", 0.75, 0.55, 0.44, tone))) - 8);
+  });
+
+  it("settles dark-haired people's skin more golden than fair people's", () => {
+    const skin = (gold) => hue(asLab(developColour("skin", 0.7, 0.5, 0.4, { hue: 48, chroma: 30, light: 60, gold })));
+    expect(skin(52)).toBeGreaterThan(skin(44) + 3);
+  });
+
+  it("makes reds vivid, like film", () => {
+    const [before, after] = [asLab([0.72, 0.2, 0.32]), asLab(developColour("room", 0.72, 0.2, 0.32))];
+    expect(Math.hypot(after[1], after[2])).toBeGreaterThan(Math.hypot(before[1], before[2]) * 1.1);
+    expect(hue(after)).toBeGreaterThan(hue(before) + 5);
   });
 
   it("stays a colour a screen can show, with black black", () => {

@@ -1,6 +1,6 @@
 // The Rolls look: a photo from a digicam with its flash on. People are hit by
 // hard light from the camera, warm and glossy, and the room drops back dark
-// behind them. Clean, with no grain.
+// behind them. Crisp and clean, with no grain anyone can see.
 //
 // The flash is worked out, not drawn: lib/people.js says who's in the photo
 // (and which of them is hair, skin and clothes), and everything from there is
@@ -9,8 +9,9 @@
 // - the camera is exposed for it, so a dim room goes dark and daylight a good
 //   deal darker, but lamps hold, the deepest shadows don't go solid, and a blue
 //   sky goes pale (lib/sky.js);
-// - then film's colour (lib/filmColour.js), a warm glow round lamps and anything
-//   else really bright, and a compact camera's bit of sharpening.
+// - the photo itself is cleaned and sharpened before any of it (lib/detail.js);
+// - then the flash's shine on skin, film's colour (lib/filmColour.js), and a warm
+//   glow round lamps and anything else really bright.
 // A photo the phone's own flash lit already has most of this, and gets little.
 // The numbers come from measuring before-and-after pairs of the look.
 //
@@ -18,7 +19,8 @@
 // pixel is done on its own. Only arrays in and out: lib/digicam.js has the
 // canvas side, and lib/flashWorker.js runs this off the main thread.
 
-import { CAMERA, byteToLight, colourTable, fromLight, hueOf, lightness, look, luma, nearHue, roomTables, toLab, toLight, toLinear, toOklab, toSrgb } from "./filmColour";
+import { CAMERA, byteToLight, colourTable, fromLight, hueOf, lightness, look, luma, luminance, nearHue, roomTables, toLab, toLight, toLinear, toOklab, toSrgb } from "./filmColour";
+import { crispen } from "./detail";
 import { blur, clamp, each, ease, rank, reader, shrink, weave } from "./filters";
 import { eased, lightPeople, sharePerson } from "./flashPeople";
 import { fieldSize, trace } from "./outline";
@@ -77,45 +79,6 @@ function roomShade(people, w, h, day, flash) {
   return shade;
 }
 
-// A compact camera's own sharpening: fine edges a little stronger. Faint
-// differences (noise, and what a JPEG leaves) are let be. Takes how much each
-// pixel gets from its alpha, and makes that solid again.
-function sharpen(px, W, H) {
-  const sigma = clamp((1.25 * Math.max(W, H)) / 2048, 0.6, 1.6);
-  const k = [0, 1, 2].map((d) => Math.exp((-d * d) / (2 * sigma * sigma)));
-  const sum = k[0] + 2 * k[1] + 2 * k[2];
-  const [k0, k1, k2] = k.map((v) => v / sum);
-  const rows = Array.from({ length: 5 }, () => ({ y: -1, sharp: new Float32Array(W), soft: new Float32Array(W) }));
-  const row = (y) => {
-    const at = Math.max(0, Math.min(H - 1, y));
-    const r = rows[at % 5];
-    if (r.y !== at) {
-      r.y = at;
-      for (let x = 0, j = at * W * 4; x < W; x++, j += 4) r.sharp[x] = luma(px[j], px[j + 1], px[j + 2]);
-      const f = r.sharp;
-      for (let x = 0; x < W; x++) {
-        const [a, b, c, d] = [f[x < 2 ? 0 : x - 2], f[x < 1 ? 0 : x - 1], f[x + 1 < W ? x + 1 : W - 1], f[x + 2 < W ? x + 2 : W - 1]];
-        r.soft[x] = f[x] * k0 + (b + c) * k1 + (a + d) * k2;
-      }
-    }
-    return r;
-  };
-  for (let y = 0; y < H; y++) {
-    const [a, b, c, d, e] = [row(y - 2), row(y - 1), row(y), row(y + 1), row(y + 2)];
-    for (let x = 0, j = y * W * 4; x < W; x++, j += 4) {
-      const v = c.sharp[x] - (c.soft[x] * k0 + (b.soft[x] + d.soft[x]) * k1 + (a.soft[x] + e.soft[x]) * k2);
-      const by = v > 1.2 ? v - 1.2 : v < -1.2 ? v + 1.2 : 0;
-      if (by) {
-        const add = clamp((by * 0.55 * px[j + 3]) / 255, -12, 12);
-        px[j] += add;
-        px[j + 1] += add;
-        px[j + 2] += add;
-      }
-      px[j + 3] = 255;
-    }
-  }
-}
-
 /**
  * Develops RGBA pixels in place. `who` is what `findPeople` in lib/people.js
  * saw, or null. `flash` off keeps the film colour and leaves the light alone.
@@ -159,12 +122,30 @@ export function develop(px, W, H, who = null, { flash = true } = {}) {
   const shade = roomShade(people?.m, w2, h2, day, flash);
   const hold = 0.3 + 0.45 * day; // how far lamps and bright walls keep their light
   const deep = lit ? 0.35 * ease(20, 40, lit.tone.was) : 0; // and the deepest shadows, so they don't go solid
+  // By day, the darks behind people settle where a flash photo has them: hazy
+  // ones deeper, and what's nearly black already opened up a little.
+  const behind = [];
+  for (let i = 0; i < n2; i++) if (clear[i] > 0.5 && sky.light[i] < 0.3) behind.push(luma(small[0][i], small[1][i], small[2][i]));
+  let [pivot, steeper] = [1, 0];
+  if (lit && day > 0.02 && behind.length > n2 * 0.05) {
+    const values = Float32Array.from(behind);
+    const [low, mid] = [rank(values, 0.06), rank(values, 0.5)].map((v) => Math.log(Math.max(v, 0.002)));
+    pivot = Math.exp(mid);
+    steeper = day * clamp((Math.log(luminance(20)) - low - Math.log(bg)) / Math.min(low - mid, -0.4), -0.5, 0.6);
+  }
   // What's left of the light in a pixel of the room this bright. `open` is how
   // much sky it is, `about` how bright clear sky is there.
-  const roomLight = (y, open, about, dim) => {
+  const plainly = Float32Array.from({ length: 1026 }, (_, i) => {
+    const y = (i / 1024) ** 2;
     const t = Math.cbrt(y);
-    let v = bg + (1 - bg) * (t > 0.6 ? ease(0.6, 1, t) * hold : deep * (1 - ease(0.15, 0.6, t)));
+    const v = bg + (1 - bg) * (t > 0.6 ? ease(0.6, 1, t) * hold : deep * (1 - ease(0.15, 0.6, t)));
+    return steeper && y < pivot ? v * (Math.max(y, 0.002) / pivot) ** steeper : v;
+  });
+  const roomLight = (y, open, about, dim) => {
+    const at = Math.sqrt(y < 1 ? y : 1) * 1024;
+    let v = plainly[at | 0] + (plainly[(at | 0) + 1] - plainly[at | 0]) * (at - (at | 0));
     if (open > 0.002) {
+      const t = Math.cbrt(y);
       // A blue sky goes nearly white, and its clouds stay. So does a branch or a wire in front of it.
       const to = Math.min(about + (0.95 - about) * 0.7 + 0.8 * (t - about), 0.985);
       v += ((to / Math.max(t, 0.05)) ** 3 - v) * open * ease(about - 0.32, about - 0.14, t);
@@ -173,27 +154,27 @@ export function develop(px, W, H, who = null, { flash = true } = {}) {
   };
 
   // One pixel's light: linear r, g, b in `o`, before and after. `v` is what the soft maps say there.
-  const v = new Float32Array(12);
-  const lightUp = (o, m, s, hr, blotch, shine, dim, line = 0) => {
+  const v = new Float32Array(15);
+  const lightUp = (o, m, s, hr, blotch, shine, dim, face, line = 0) => {
     const [r, g, b] = o;
     const y = Math.max(luma(r, g, b), 1e-6);
     const lg = Math.log(Math.max(y, 0.0012));
     const rest = clamp(m - s - hr);
-    // Black hair and black clothes stay black.
+    // Black hair and black clothes stay black (but lashes are lit with the face).
     const onHair = v[1] > 0 ? v[1] * (0.35 + 0.65 * ease(0.0005, 0.007, y)) : v[1];
-    const onRest = v[2] > 0 ? v[2] * (0.35 + 0.65 * ease(0.001, 0.025, y)) : v[2];
+    const onRest = v[2] > 0 ? v[2] * (1 - 0.65 * (1 - 0.6 * face) * (1 - ease(0.001, 0.025, y))) : v[2];
     const gain = (v[0] * s + onHair * hr + onRest * rest) / (s + hr + rest + 1e-4)
       + s * (v[6] - lit.even * clamp(lg - v[3], -1.6, 0)) + blotch + Math.min(0, shine)
-      - hr * (lg > v[4] ? 0.42 : 0.28) * clamp(lg - v[4], -1, 1.1)
-      + 0.1 * rest * clamp(lg - v[5], -1.2, 1);
-    // The flash's white light in place of the room's colour (less on clothes, and
-    // on hair that's warm already), and blemishes eased a little. So does the
-    // grey rim the sky leaves right along the edge of a face.
-    const share = m * (1 - 0.6 * rest) * (v[7] > 0 ? 1 - 0.85 * (1 - s) * ease(0.05, 0.5, (r - b) / y) : 1);
+      - hr * lit.strands[lg > v[4] ? 0 : 1] * clamp(lg - v[4], -1, 1.1)
+      + 0.1 * rest * (1 - face) * clamp(lg - v[5], -1.2, 1);
+    // The flash's white light in place of the room's colour (less on hair that's
+    // warm already), and blemishes eased a little. So does the grey rim the sky
+    // leaves right along the edge of a face.
+    const share = m * (1 - rest) * (v[7] > 0 ? 1 - 0.85 * (1 - s) * ease(0.05, 0.5, (r - b) / y) : 1);
     const calm = s * (0.3 + 0.6 * line * ease(0.25, 0.7, 1 - (r - b) / y / Math.max(v[10] - v[11], 0.2)));
-    let R = (r + (y * v[10] - r) * calm) * Math.exp(v[7] * share);
-    let G = g * Math.exp(v[8] * share);
-    let B = (b + (y * v[11] - b) * calm) * Math.exp(v[9] * share);
+    let R = (r + (y * v[10] - r) * calm) * Math.exp(v[7] * share + v[12] * rest);
+    let G = g * Math.exp(v[8] * share + v[13] * rest);
+    let B = (b + (y * v[11] - b) * calm) * Math.exp(v[9] * share + v[14] * rest);
     const now = m * eased(y, Math.exp(gain));
     const on = now / Math.max(luma(R, G, B), 1e-6);
     const off = dim * (1 - m);
@@ -209,7 +190,7 @@ export function develop(px, W, H, who = null, { flash = true } = {}) {
   // And its colour: as stored, from light in `o` to `out`.
   const out = new Float32Array(3);
   let theirs = null;
-  const colour = (o, m, s, hr, skyish) => {
+  const colour = (o, m, s, hr, skyish, face) => {
     const r = fromLight(o[0]);
     const g = fromLight(o[1]);
     const b = fromLight(o[2]);
@@ -223,7 +204,8 @@ export function develop(px, W, H, who = null, { flash = true } = {}) {
       const a = Math.min(m, s);
       const c = Math.min(m - a, hr);
       const e = m - a - c;
-      if (a > 0.002) look(theirs.skin, r, g, b, a, out);
+      if (a * face > 0.002) look(theirs.skin, r, g, b, a * face, out);
+      if (a * (1 - face) > 0.002) look(theirs.body, r, g, b, a * (1 - face), out);
       if (c > 0.002) look(theirs.hair, r, g, b, c, out);
       if (e > 0.002) look(theirs.clothes, r, g, b, e, out);
     }
@@ -239,7 +221,7 @@ export function develop(px, W, H, who = null, { flash = true } = {}) {
     const dim = roomLight(luma(...o), sky.light[i], sky.tone[i], shade[i]);
     if (m > 0.004) {
       for (let c = 0; c < v.length; c++) v[c] = lit.soft.data[i * v.length + c];
-      lightUp(o, m, Math.min(m, people.s[i]), Math.min(m, people.hair[i]), people.blotch[i], people.shine[i], dim);
+      lightUp(o, m, Math.min(m, people.s[i]), Math.min(m, people.hair[i]), people.blotch[i], people.shine[i], dim, people.face[i]);
     } else for (let c = 0; c < 3; c++) o[c] *= dim;
     for (let c = 0; c < 3; c++) first[c][i] = o[c];
   }
@@ -248,29 +230,48 @@ export function develop(px, W, H, who = null, { flash = true } = {}) {
     for (let i = 0; i < n2; i++) if (people.s[i] > 0.6) labs.push(toLab(...first.map((f) => toLinear(CAMERA(toSrgb(f[i]))))));
     const [a, b] = labs.length > 20 ? [1, 2].map((k) => rank(Float32Array.from(labs, (lab) => lab[k]), 0.5)) : [20, 22];
     const tone = { ...lit.tone, hue: hueOf(a, b), chroma: Math.hypot(a, b), sky: sky.found };
-    theirs = { skin: colourTable("skin", tone), hair: colourTable("hair", tone), clothes: colourTable("clothes", tone) };
+    // (Arms and shoulders are more golden than a face, which has the blood nearer.)
+    theirs = { skin: colourTable("skin", tone), body: colourTable("skin", { ...tone, gold: Math.min(tone.gold + 5, 53) }), hair: colourTable("hair", tone), clothes: colourTable("clothes", tone) };
   }
   const bright = [0, 1, 2].map(() => new Float32Array(n2));
   for (let i = 0; i < n2; i++) {
     for (let c = 0; c < 3; c++) o[c] = first[c][i];
-    colour(o, people ? people.m[i] : 0, people ? people.s[i] : 0, people ? people.hair[i] : 0, sky.colour[i]);
+    colour(o, people ? people.m[i] : 0, people ? people.s[i] : 0, people ? people.hair[i] : 0, sky.colour[i], people ? people.face[i] : 0);
     const [r, g, b] = [toLinear(clamp(out[0])), toLinear(clamp(out[1])), toLinear(clamp(out[2]))];
-    const f = ease(0.55, 1, luma(r, g, b));
+    // (Not off what people have on: a white shirt isn't a lamp.)
+    const f = ease(0.55, 1, luma(r, g, b)) * (people ? 1 - 0.85 * people.m[i] : 1);
     bright[0][i] = r * f; bright[1][i] = g * f; bright[2][i] = b * f;
   }
   const glow = bright.map((f, c) => {
     const [tight, loose] = [blur(f, w2, h2, S2 * 0.004), blur(f, w2, h2, S2 * 0.02)];
-    return tight.map((t, i) => (0.45 * t + 0.55 * loose[i]) * 0.3 * [1.2, 0.93, 0.72][c]);
+    return tight.map((t, i) => (0.45 * t + 0.55 * loose[i]) * 0.36 * [1.2, 0.92, 0.76][c]);
   });
 
-  // The photo itself.
+  // The photo itself, cleaned and made crisp first (lib/detail.js).
+  const { lacks } = crispen(px, W, H, people ? reader(weave([people.m, people.plain], w2, h2), W, H) : null);
+  // A soft photo's skin and hair come out smooth as wax. The finest film's grain,
+  // too fine to see as grain, reads as texture instead.
+  const fineGrain = 1.5 * lacks;
   const back = reader(weave([sky.light, shade, sky.colour, ...glow, sky.tone], w2, h2), W, H);
   const soft = lit && reader(lit.soft, W, H);
   const fine = lit && reader(lit.fine, W, H);
   const sides = lit && reader(lit.edge.colours, W, H);
   const bv = new Float32Array(7);
-  const fv = new Float32Array(10);
+  const fv = new Float32Array(12);
   const ev = new Float32Array(12);
+  // Skin isn't a mirror: pores break a shine up into sparkle. `pores` is that,
+  // -1 to 1, a smooth scatter of dots about as big as real ones for this face.
+  const dot = lit ? Math.max(1.3, lit.eyes * Math.max(W, H) * 0.02) : 1;
+  const scatter = (x, y) => { let t = Math.imul(x, 374761393) + Math.imul(y, 668265263); t = Math.imul(t ^ (t >>> 13), 1274126177); return ((t ^ (t >>> 16)) >>> 0) / 2147483648 - 1; };
+  const dots = (u, v) => {
+    const [i, j] = [Math.floor(u), Math.floor(v)];
+    const [a, b] = [u - i, v - j];
+    const [p, q] = [a * a * (3 - 2 * a), b * b * (3 - 2 * b)];
+    const top = scatter(i, j) + (scatter(i + 1, j) - scatter(i, j)) * p;
+    const low = scatter(i, j + 1) + (scatter(i + 1, j + 1) - scatter(i, j + 1)) * p;
+    return top + (low - top) * q;
+  };
+  const pores = (x, y) => 0.65 * dots(x / dot, y / dot) + 0.55 * dots(x / (dot * 2.3) + 31, y / (dot * 2.3) + 17);
   let seed = 1;
   for (let y = 0; y < H; y++) {
     back.row(y);
@@ -286,7 +287,7 @@ export function develop(px, W, H, who = null, { flash = true } = {}) {
       let hr = 0;
       if (fine) {
         fine.at(x, fv);
-        const grey = luma(px[j], px[j + 1], px[j + 2]) / 255;
+        const grey = px[j + 3] / 255; // cleaned: speckle mustn't decide what's hair and what's skin
         m = ease(0.05, 0.95, fv[0] * grey + fv[1]);
         if (fv[8] > 0.004 || fv[9] > 0.004) {
           sides.row(y);
@@ -299,25 +300,38 @@ export function develop(px, W, H, who = null, { flash = true } = {}) {
           }
           if (fv[9] > 0.004) m += (Math.min(m, sharePerson(o[0], o[1], o[2], ev, 6, 9)) - m) * Math.min(1, fv[9]);
         }
+        if (lit.from) m = ease(lit.from, 1, m);
         if (m > 0.004) {
           s = clamp(fv[2] * grey + fv[3]) * m;
           hr = Math.min(m - s, clamp(fv[4] * grey + fv[5]) * m);
           soft.row(y);
           soft.at(x, v);
-          lightUp(o, m, s, hr, fv[6], fv[7], dim, fv[8]);
+          lightUp(o, m, s, hr, fv[6], fv[7], dim, fv[11], fv[8]);
+          if (fv[10] > 0.004) {
+            // (Darker skin shows less of it, or it looks wet.)
+            const add = Math.min(0.72, 0.55 * fv[10] * (1 + (0.25 + 0.6 * fv[11]) * pores(x, y))) * (0.4 + 0.6 * ease(0.06, 0.3, luma(o[0], o[1], o[2])));
+            if (add > 0) {
+              o[0] += (1 - o[0]) * add;
+              o[1] += (1 - o[1]) * add * 0.985;
+              o[2] += (1 - o[2]) * add * 0.95;
+            }
+          }
         } else m = 0;
       }
       if (!m) { o[0] *= dim; o[1] *= dim; o[2] *= dim; }
-      colour(o, m, s, hr, bv[2]);
+      colour(o, m, s, hr, bv[2], fv[11]);
       // Under half a level of noise, so a smooth sky doesn't band. Not grain: nobody can see it.
       seed = (Math.imul(seed, 1664525) + 1013904223) | 0;
-      const dither = (seed >>> 8) / 16777216 - 0.5;
+      let dither = (seed >>> 8) / 16777216 - 0.5;
+      if (fineGrain) {
+        const v = out[1];
+        dither += fineGrain * (0.35 + 0.65 * m) * (0.35 + 2.6 * v * (1 - v)) * (0.6 * scatter(x, y) + 0.4 * (scatter(x + 1, y) + scatter(x, y + 1)));
+      }
       for (let c = 0; c < 3; c++) {
         const glows = bv[3 + c] > 0.0005 ? fromLight(1 - (1 - toLight(out[c])) * (1 - Math.min(1, bv[3 + c]))) : out[c];
         px[j + c] = glows * 255 + dither;
       }
-      px[j + 3] = 255 * (m > 0 ? 1 - 0.65 * s : 0.6); // how much of its sharpening a pixel gets, for `sharpen`: less on skin
+      px[j + 3] = 255;
     }
   }
-  sharpen(px, W, H);
 }

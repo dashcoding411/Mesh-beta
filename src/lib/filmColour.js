@@ -52,7 +52,7 @@ export const CAMERA = curve([[0, 0.012], [0.06, 0.04], [0.15, 0.112], [0.3, 0.27
 // The room keeps more of its shadows.
 const ROOM = curve([[0, 0.02], [0.06, 0.055], [0.15, 0.135], [0.3, 0.284], [0.45, 0.448], [0.6, 0.62], [0.75, 0.782], [0.88, 0.902], [1, 0.98]]);
 // How colourful lit skin is at each lightness: most in the mid-tones, fading as it goes bright.
-const SKIN_COLOUR = curve([[0, 4], [0.15, 16], [0.25, 25], [0.35, 34], [0.45, 41], [0.55, 44], [0.65, 41], [0.75, 32], [0.85, 20], [1, 6]]);
+const SKIN_COLOUR = curve([[0, 4], [0.15, 16], [0.25, 25], [0.35, 34], [0.45, 41], [0.55, 44], [0.65, 40], [0.75, 28], [0.85, 15], [1, 4]]);
 
 // CIE Lab, for skin (what the look was measured in), and Oklab, for the rest.
 const f3 = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
@@ -96,17 +96,19 @@ function skinColour(L, a, d, tone) {
   const cold = ease(18, 46, 44 - h);
   let rel = clamp(C / Math.max(tone.chroma, 8), 0.35, 1.5);
   rel += (Math.min(rel, 1) - rel) * cold;
-  let want = SKIN_COLOUR(clamp(L / 100));
+  const full = SKIN_COLOUR(clamp(L / 100)) * (tone.rich ?? 1);
+  let want = full;
   want += (Math.min(want, 33) - want) * cold;
-  want *= rel ** 0.65; // each person's own colour, mostly kept
+  want *= rel ** 0.55; // each person's own colour, mostly kept
   const strength = 0.7 * ease(32, 57, tone.light) * (1 - 0.6 * ease(60, 72, tone.was ?? 0));
   // (A bright patch that's this warm is sun on them, not a shine.)
   const sun = ease(66, 82, L);
   let to = C + (want - C) * Math.max(strength * (C > want ? 1.35 - 0.95 * sun : 1), 0.85 * cold);
-  const most = 0.98 * SKIN_COLOUR(clamp(L / 100)) + 2 + 8 * sun; // past this it looks painted on
+  const most = 0.98 * full + 2 + 8 * sun; // past this it looks painted on
   if (to > most) to = most + (to - most) * (1 - 0.7 * ease(32, 57, tone.light));
   // Lips and cheeks stay pinker than the rest.
-  const turn = h + 0.58 * clamp(50 - tone.hue, -14, 20) + 0.32 * clamp(46 - h, 0, 18) + 0.9 * clamp(26 - h, 0, 160) + 0.3 * clamp(52 - h, -16, 0) + 0.7 * clamp(66 - h, -90, 0);
+  // And bright skin is rosier, not yellower.
+  const turn = h + 0.62 * clamp((tone.gold ?? 46.5) - tone.hue, -18, 20) + 0.3 * clamp(43 - h, 0, 18) + 0.9 * clamp(24 - h, 0, 160) + 0.35 * clamp(49 - h, -16, 0) + 0.7 * clamp(63 - h, -90, 0) - 5 * ease(62, 78, L);
   const live = ease(clamp(0.3 * tone.chroma, 3, 9), clamp(0.75 * tone.chroma, 10, 20), C); // not the whites of eyes, or teeth
   const [x, y] = [to * Math.cos(turn * DEG), to * Math.sin(turn * DEG)];
   return fromLab(L, a + (x - a) * live, d + (y - d) * live);
@@ -155,11 +157,22 @@ export function developColour(what, r, g, b, tone = { hue: 48, chroma: 30, light
     B = B * 0.18 + 0.009;
     T += 0.42 * ease(0.7, 0.9, T) * (1 - T);
   }
+  if (!person || what === "clothes") {
+    // Film's reds: tulips, a red door or a neon sign go vivid and a touch
+    // orange, and hold their light when the rest goes dark.
+    const C = Math.hypot(A, B);
+    const h = hueOf(A, B);
+    const red = nearHue(h, 14, 26) * ease(0.07, 0.15, C) * (person ? 0.6 : 1);
+    const [c, t] = [C * (1 + 0.26 * red), (h + 11 * red) * DEG];
+    A = c * Math.cos(t);
+    B = c * Math.sin(t);
+    T += 0.085 * red * ease(0.15, 0.4, T);
+  }
   if (!person) {
     const C = Math.hypot(A, B);
     const h = hueOf(A, B);
     const green = nearHue(h, 135, 30) * ease(0.02, 0.06, C);
-    const [c, t] = [C * (1 - 0.1 * green), (h - 3.5 * green) * DEG];
+    const [c, t] = [C * (1 - 0.14 * green), (h + 1.5 * green) * DEG];
     A = c * Math.cos(t);
     B = c * Math.sin(t);
     T -= 0.17 * green * T * (1 - T);
@@ -168,11 +181,13 @@ export function developColour(what, r, g, b, tone = { hue: 48, chroma: 30, light
     A += 0.007 * lamp;
     B += 0.022 * lamp;
   }
-  // Warm shadows and creamy highlights; black stays black.
+  // Creamy highlights, and shadows left as they are: black stays black, and
+  // blue hills at night stay blue.
   const tint = (what === "skin" ? 0.15 : person ? 0.55 : 1) * ease(0, 0.1, T);
   const high = ease(0.6, 0.95, T) * (1 - 0.45 * ease(0.95, 1, T));
-  A += tint * (0.008 * (1 - high) + 0.004 * high);
-  B += tint * (0.01 * (1 - high) + 0.012 * high);
+  const mids = ease(0.3, 0.6, T) * (1 - high);
+  A += tint * (0.006 * mids + 0.005 * high);
+  B += tint * (0.008 * mids + 0.012 * high);
   // A colour a screen can't show loses colour, not its hue or brightness.
   const fits = (rgb) => Math.min(...rgb) >= -1e-4 && Math.max(...rgb) <= 1.0001;
   let out = fromOklab(T, A, B);
