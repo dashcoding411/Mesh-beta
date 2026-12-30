@@ -93,7 +93,12 @@ export function findFaces({ light, face }, w, h) {
     else {
       // Sunglasses, or from the side: go by the shape of the skin alone, and less.
       const [wide, tall] = [Math.min(c.w, c.h) / Math.max(c.w, c.h), c.count / (c.w * c.h)];
-      faces.push({ x: cx + x0, y: cy + y0 - size * 0.4, d: size * 0.8, turn: 0, yaw: 0, score: best.score, sure: 0.55 * ease(0.45, 0.65, wide) * ease(0.5, 0.65, tall), seen: false, size });
+      // Faces are longer than they're wide, which says how it's tilted.
+      let [xx, yy, xy] = [0, 0, 0];
+      for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) if (f[y * bw + x] > 0.5) { xx += (x - cx) ** 2; yy += (y - cy) ** 2; xy += (x - cx) * (y - cy); }
+      const longer = Math.hypot(xx - yy, 2 * xy) / (xx + yy + 1e-6);
+      const turn = clamp(-0.5 * Math.atan2(2 * xy, yy - xx), -0.6, 0.6) * ease(0.08, 0.25, longer);
+      faces.push({ x: cx + x0 + size * 0.4 * Math.sin(turn), y: cy + y0 - size * 0.4 * Math.cos(turn), d: size * 0.85, turn, yaw: 0, score: best.score, sure: 0.55 * ease(0.45, 0.65, wide) * ease(0.5, 0.65, tall), seen: false, size });
     }
   }
   return faces;

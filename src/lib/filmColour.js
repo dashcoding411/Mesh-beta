@@ -1,12 +1,12 @@
-// The print: what every colour in a Rolls photo becomes (lib/flash.js does the
-// light first). Like film from a compact camera: real blacks, punchy mid-tones,
-// highlights that roll off to a warm white, and rich colour, with skin kept to
-// a natural hue and only so much of it. It's one print for the whole photo,
-// people and all, so nothing in it looks stuck on.
+// The print: what each colour on people in a Rolls photo becomes, once lib/flash.js
+// has done the light. (The room behind them has its own, in lib/scene.js.)
+// - Skin (`skinColour`) and fair hair (`hairColour`) go by numbers measured in
+//   the look itself: how light, how colourful and what hue they come out.
+// - Everything else (`printColour`) prints like film from a compact camera: real
+//   blacks, punchy mid-tones, highlights that roll off to a warm white.
 //
-// `printColour` says what one colour becomes. It's too slow to ask for every
-// pixel, so `printTable` asks once for a cube of colours and `print` reads
-// between them.
+// A rule like these is too slow to ask about every pixel, so it's asked once for
+// a cube of colours, a table, and `print` reads between them.
 
 import { clamp, ease } from "./filters";
 
@@ -47,8 +47,9 @@ function curve(points) {
     return (2 * t3 - 3 * t2 + 1) * ys[i] + (t3 - 2 * t2 + t) * h * m[i] + (-2 * t3 + 3 * t2) * ys[i + 1] + (t3 - t2) * h * m[i + 1];
   };
 }
-// The brightest stored value a print is asked about: past 1 is light the exposure pushed over.
-const WIDEST = 1.3;
+// The brightest stored value a print is asked about: past 1 is light the exposure
+// pushed over. (It's 1.28 so that one step of a table falls exactly on white.)
+export const WIDEST = 1.28;
 // The print's contrast, for a dim room or night, and for daylight, which keeps a little more shadow.
 const NIGHT = curve([[0, 0], [0.05, 0.024], [0.12, 0.08], [0.22, 0.181], [0.35, 0.333], [0.5, 0.518], [0.65, 0.695], [0.8, 0.852], [0.92, 0.938], [1.05, 0.982], [1.3, 1]]);
 const DAY = curve([[0, 0.022], [0.05, 0.056], [0.12, 0.112], [0.22, 0.203], [0.35, 0.342], [0.5, 0.515], [0.65, 0.68], [0.8, 0.838], [0.92, 0.932], [1.05, 0.98], [1.3, 1]]);
@@ -91,10 +92,11 @@ function fromOklab(L, a, b) {
 
 /**
  * What one colour becomes in the print: red, green, blue as stored (up to
- * WIDEST), and a stored colour out. `behind` is for what's behind people: a
- * compact's daylight has paler skies and quieter greens than a phone's.
+ * WIDEST), and a stored colour out. It's for clothes, dark hair, and a whole
+ * photo with the flash off, when `people` says to look after skin too; by flash,
+ * skin and the room have their own (`skinTable`, and lib/scene.js).
  */
-export function printColour(r, g, b, day = 0, behind = false) {
+export function printColour(r, g, b, day = 0, people = true) {
   const f = (v) => NIGHT(Math.min(v, WIDEST)) + (DAY(Math.min(v, WIDEST)) - NIGHT(Math.min(v, WIDEST))) * day;
   const lin = [r, g, b].map(over);
   const y = luma(...lin);
@@ -107,15 +109,16 @@ export function printColour(r, g, b, day = 0, behind = false) {
   let C = Math.hypot(A0, B0);
   let h = hueOf(A0, B0);
   // Skin's part of the wheel: ruddy or sallow leans to a warm middle.
-  const skin = nearHue(h, 48, 32) * ease(0.02, 0.05, C) * (1 - ease(0.115, 0.165, C)) * ease(0.2, 0.4, T);
+  const skin = people ? nearHue(h, 48, 32) * ease(0.02, 0.05, C) * (1 - ease(0.115, 0.165, C)) * ease(0.2, 0.4, T) : 0;
   h += skin * 0.12 * clamp(47 - h, -14, 24);
   // And it's only so colourful: past that it looks like a fake tan.
   const most = 0.112 - 0.026 * ease(0.58, 0.78, T) - 0.036 * ease(0.78, 0.97, T);
   const tan = nearHue(h, 56, 20) * (1 - ease(0.17, 0.215, C));
   if (C > most) C = most + (C - most) * (1 - 0.65 * tan);
   // More colour, most where there's a moderate amount, none where it's grey.
-  C *= 1 + 0.2 * ease(0.015, 0.06, C) * (1 - ease(0.14, 0.26, C)) * (1 - 0.6 * skin) * ease(0.05, 0.25, T) * (1 - 0.6 * ease(0.86, 0.99, T));
-  // Reds deep and clean, greens a touch deeper and drier.
+  const straw = people ? 0 : nearHue(h, 65, 30) * (1 - ease(0.11, 0.17, C)); // beige isn't meant to be orange
+  C *= 1 + (0.2 - 0.3 * straw) * ease(0.015, 0.06, C) * (1 - ease(0.14, 0.26, C)) * (1 - 0.6 * skin) * ease(0.05, 0.25, T) * (1 - 0.6 * ease(0.86, 0.99, T));
+  // Reds deep and clean, greens a touch deeper and drier, and denim nearer grey than a phone has it.
   const red = nearHue(h, 22, 20) * ease(0.1, 0.18, C);
   C *= 1 + (0.08 + 0.1 * day) * red;
   T -= 0.02 * red;
@@ -123,21 +126,15 @@ export function printColour(r, g, b, day = 0, behind = false) {
   const green = nearHue(h, 138, 32) * ease(0.03, 0.08, C);
   T -= 0.05 * green * ease(0.1, 0.4, T) * (1 - day);
   h -= 4 * green * (1 - day);
-  let cream = 0;
-  if (behind) {
-    cream = day * ease(0.74, 0.92, T) * (1 - ease(0.025, 0.06, C)); // clouds and white walls
-    // A golden sky, at dusk, is more orange than yellow.
-    h -= 9 * ease(0.05, 0.3, day) * (1 - ease(0.4, 0.8, day)) * nearHue(h, 88, 24) * ease(0.02, 0.05, C) * ease(0.6, 0.78, T);
-    C *= 1 - (0.16 + 0.1 * day) * green;
-    T += 0.3 * day * green * Math.min(0, 0.46 - T);
-    const blue = day * nearHue(h, 255, 45) * ease(0.02, 0.06, C);
-    C *= 1 - 0.42 * blue;
-  }
-  // Whites a touch creamy, shadows left neutral.
+  const denim = nearHue(h, 262, 38) * (1 - ease(0.13, 0.2, C)) * ease(0.1, 0.35, T);
+  C *= 1 - 0.38 * denim - 0.16 * nearHue(h, 325, 32);
+  h -= 10 * denim;
+  // White clothes stop short of white, so there's still cloth to see. Whites a touch creamy, shadows left neutral.
+  T -= 0.32 * Math.max(0, T - 0.86);
   const high = ease(0.55, 0.95, T) * (1 - 0.6 * ease(0.96, 1, T));
   const mids = ease(0.25, 0.55, T) * (1 - high) * (1 - skin);
-  const A = C * Math.cos(h * DEG) + 0.002 * high + 0.002 * mids + 0.004 * cream;
-  const B = C * Math.sin(h * DEG) + 0.009 * high + (0.004 + 0.002 * (1 - day)) * mids + 0.026 * cream;
+  const A = C * Math.cos(h * DEG) + 0.002 * high + 0.002 * mids;
+  const B = C * Math.sin(h * DEG) + 0.009 * high + (0.004 + 0.002 * (1 - day)) * mids;
   // A colour a screen can't show loses colour, not its hue or brightness.
   const fits = (rgb) => Math.min(...rgb) >= -1e-4 && Math.max(...rgb) <= 1.0001;
   let out = fromOklab(T, A, B);
@@ -149,19 +146,74 @@ export function printColour(r, g, b, day = 0, behind = false) {
   return out.map(toSrgb);
 }
 
+// How skin's colour goes with how light it is: richest in the middle, less in
+// shade, and next to none where the flash shines back off it.
+const RICH = curve([[0, 0.2], [20, 0.48], [32, 0.68], [40, 0.82], [48, 0.96], [55, 1.02], [61, 1], [67, 0.92], [73, 0.77], [79, 0.59], [85, 0.43], [91, 0.31], [100, 0.12]]);
+/** Where skin is put before `skinTable` prints it: somebody's usual skin comes to this, whatever the light. */
+export const USUAL = [60, 20, 25];
+const [USUAL_C, USUAL_H] = [Math.hypot(USUAL[1], USUAL[2]), hueOf(USUAL[1], USUAL[2])];
+
+/**
+ * What skin becomes. The numbers are the look's own, measured on faces and arms
+ * in it: usual skin comes out `light` (0 to 100), `rich` in colour and `hue`
+ * degrees round, and everything else about it follows from how it differs from
+ * that, so a flushed cheek stays flushed and a freckle a freckle.
+ */
+export function skinColour(r, g, b, { light, rich, hue }) {
+  const lin = [r, g, b].map(over);
+  const y = Math.max(luma(...lin), 1e-5);
+  const L = Math.max(0, y < 0.008856 ? 903.3 * y : lightness(y));
+  // Its colour as if it were all equally bright.
+  const [, a, b2] = toLab(...lin.map((v) => clamp((v / y) * 0.281)));
+  const C = Math.hypot(a, b2);
+  let h = hueOf(a, b2);
+  if (h < USUAL_H - 180) h += 360;
+  const to = L < 60 ? light * (L / 60) ** 1.15 : light + (L - 60) * (0.86 - 0.0042 * (L - 60));
+  const c = rich * RICH(clamp(to < light ? to + 0.6 * (61 - light) * clamp(to / light) : to, 0, 100)) * clamp(C / USUAL_C, 0.2, 1.3) ** 0.75;
+  const turned = hue + clamp((h - USUAL_H) * 0.75, -20, 18) + 9 * ease(76, 92, to);
+  // A reflection in somebody's glasses isn't skin, so it keeps its own colour.
+  const other = ease(42, 75, Math.abs(h - USUAL_H)) * ease(8, 18, C);
+  const put = (cc, hh) => fromLab(Math.min(to, 98), cc * Math.cos(hh * DEG), cc * Math.sin(hh * DEG));
+  const [p, q] = [put(c, turned), put(C, h)];
+  return p.map((v, i) => toSrgb(clamp(v + (q[i] - v) * other)));
+}
+
+// Fair hair, lit by a flash: golden, and light right into its shadows.
+const HAIR = curve([[0, 0], [10, 9], [25, 27], [45, 46], [65, 61], [85, 76], [110, 93]]);
+const HAIR_RICH = curve([[0, 0.4], [18, 0.75], [35, 0.95], [55, 1], [72, 0.9], [88, 0.5], [100, 0.1]]);
+/** What fair hair becomes. */
+export function hairColour(r, g, b) {
+  const lin = [r, g, b].map(over);
+  const y = Math.max(luma(...lin), 1e-5);
+  const [, a, b2] = toLab(...lin.map((v) => clamp((v / y) * 0.25)));
+  const C = Math.hypot(a, b2);
+  const h = hueOf(a, b2);
+  const L = clamp(HAIR(clamp(y < 0.008856 ? 903.3 * y : lightness(y), 0, 110)), 0, 98);
+  const c = 32 * HAIR_RICH(L) * clamp(C / 24, 0.3, 1.8) ** 0.6;
+  const golden = nearHue(h, 60, 60);
+  const hue = h + 0.75 * golden * clamp(65 - h, -30, 30);
+  return fromLab(L, c * Math.cos(hue * DEG), c * Math.sin(hue * DEG)).map((v) => toSrgb(clamp(v)));
+}
+
 const N = 33;
+/** How many steps of each colour a table has. */
+export const TABLE = N;
 const made = new Map();
-/** `printColour` for every pixel, looked up: an N-step cube of red, green and blue. Kept once it's made. */
-export function printTable(day = 0, behind = false) {
-  const key = `${day}${behind}`;
-  if (made.has(key)) return made.get(key);
+/** A colour rule worked out once for a cube of colours (N steps of red, green and blue, up to WIDEST), for `print` to look up. */
+export function tableOf(rule) {
   const t = new Float32Array(N * N * N * 3);
   const at = (k) => (k / (N - 1)) * WIDEST;
   let i = 0;
-  for (let r = 0; r < N; r++) for (let g = 0; g < N; g++) for (let b = 0; b < N; b++) { const o = printColour(at(r), at(g), at(b), day, behind); t[i++] = o[0]; t[i++] = o[1]; t[i++] = o[2]; }
-  made.set(key, t);
+  for (let r = 0; r < N; r++) for (let g = 0; g < N; g++) for (let b = 0; b < N; b++) { const o = rule(at(r), at(g), at(b)); t[i++] = o[0]; t[i++] = o[1]; t[i++] = o[2]; }
   return t;
 }
+const kept = (key, make) => { if (!made.has(key)) made.set(key, make()); return made.get(key); };
+/** `printColour` as a table. Kept once it's made. */
+export const printTable = (day = 0, people = true) => kept(`${day} ${people}`, () => tableOf((r, g, b) => printColour(r, g, b, day, people)));
+/** `hairColour` as one. */
+export const hairTable = () => kept("hair", () => tableOf(hairColour));
+/** `skinColour` as one, for somebody's own skin. */
+export const skinTable = (skin) => tableOf((r, g, b) => skinColour(r, g, b, skin));
 /** A table's colour for r, g, b as stored (0 to WIDEST) into `out`, reading between its steps (tetrahedral). */
 export function print(t, r, g, b, out) {
   const k = (N - 1) / WIDEST;

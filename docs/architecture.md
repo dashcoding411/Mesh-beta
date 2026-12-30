@@ -501,7 +501,7 @@ readers, and the rules run the hate filter over them; the editor runs
 `checkContent` first. Stories with `fit` render in a 9:16 frame
 (`StoryFrame` in StoryViewer); older ones as before.
 
-## Rolls camera (`components/rolls`, `lib/digicam.js`, `lib/flash.js`, `lib/flashPhoto.js`, `lib/people.js`, `lib/shutter.js`)
+## Rolls camera (`components/rolls`, `lib/digicam.js`, `lib/flash.js`, `lib/flashPhoto.js`, `lib/people.js`, `lib/scene.js`, `lib/shutter.js`)
 
 The roll camera is a mid-2000s compact. Shots get a buzz, a synthesised
 shutter click, blades and "TAKEN". Zoom is a W/T rocker (held), a pinch, or
@@ -527,13 +527,18 @@ camera that fails once isn't asked again until it's reopened. iPhones play
 their own shutter sound for a flash still, so Mesh skips its own.
 
 Then `developFrame` makes the look: a photo from a digicam with its flash on.
-Bright, natural skin, real blacks, rich colour, and a room that falls away
-behind, crisp and clean with **no visible grain**. It's done the way a photo lab
-would: light first, then one print of the whole photo, so nobody looks stuck on.
+Golden, lit skin with a small crisp shine to it, real blacks, and a room that
+falls away behind in rich film colours, crisp and clean with **no visible grain**.
+No pixel is generated: it's arithmetic on the camera's own pixels, on the device.
 `flash` is `"real"` when the phone's own flash or torch lit the photo at night:
-the light's right already, so it's only exposed for people's faces, and a room
-the phone opened up goes dark again. Otherwise the light is worked out. No pixel
-is generated: it's arithmetic on the camera's own pixels, on the device.
+most of the light's right already, so people are evened out less and get no added
+shine. By day a phone's flash hardly shows, so it's worked out then too.
+
+The numbers aren't taste, they're measurements: eight before-and-after pairs of the
+look, lined up pixel for pixel. What it does to the room is nearly all colour, one
+recipe per photo that depends on the kind of scene. What it does to people is
+light, which a recipe can't do, then skin that always comes out at about the same
+few numbers. So the two are done separately and meet at the outline.
 
 - `lib/people.js` finds who to light. One small model (Google's MediaPipe
   Selfie Multiclass Segmentation, Apache 2.0, 4 MB in `src/assets/people`,
@@ -545,51 +550,59 @@ is generated: it's arithmetic on the camera's own pixels, on the device.
   shadows opened right up (`evenOut`), or black hair at night isn't seen. A closer
   look that contradicts the one before is dropped.
 - `lib/outline.js` puts the looks together and settles them on the photo's own
-  edges.
+  edges. `peopleIn` in `lib/flashPeople.js` then puts right what the model often
+  gets wrong, by colour: jeans taken for skin, a flower for hair, a lock of fair
+  hair for the dress it lies on, grass between things they hold.
 - `lib/detail.js` cleans and sharpens the photo first, as light brings up noise:
   layer by layer, whatever's no stronger than the noise in its flattest parts
   goes, then what's left is brought up to what a sharp photo has, people more
-  than what's behind them, with no halos.
-- `lib/flashPeople.js` works out the light: how much more each part of people
-  gets, broad and smooth, so every pore, hair and fold is the camera's own. How
-  much: enough to bring faces to where a flash leaves them, judged against the
-  brightest thing they're wearing, so dark skin stays dark. It fills one-sided
-  shade and calms patches of sun, is strongest on faces, and is white in place of
-  whatever colour the room threw on them (a white shirt under yellow lamps comes
-  out white). Black hair and black clothes give little back. The room gets darker
-  the further it is from them, so there's no line round anyone. A shine that's
-  already on their skin is drawn out.
-- `lib/flashShine.js` is the flash mirrored in their skin, the crisp white shine on a
-  forehead, nose, cheekbone or arm. Skin shines where it faces the camera, so it
-  needs shapes: a face is a simple head in 3D (`depth`), put where `lib/faces.js`
-  finds the eyes (one pattern tried everywhere, not a model) and turned the way the
-  face's outline says it's turned; arms and shoulders are rounded out from their
-  outlines (`inflate`). It skips brows, beards, mouths, necks and slivers of
-  forehead between curls, and pores break it up. A photo a real flash lit gets
-  none, as its own shine is there already.
-- `lib/filmColour.js` is the print: one contrast curve and one set of colours for
-  the photo, worked out once as a table and looked up per pixel. Skin is kept to a
-  natural hue (rosier on fair people, more golden on dark-haired ones) and only so
-  much colour, or it looks fake-tanned. What's behind people has its own table, as
-  a compact's daylight has creamier clouds, paler skies and quieter greens.
-- **Day and night are developed differently**, sliding from one to the other by how
-  much daylight there is (`daylight`). By day blacks are a little soft, the sky
-  doesn't go down with the rest, and reds are richer. By flash black clothes and
-  dark walls stay properly black, and the dimmer the faces were, the darker the
-  room goes (`gloom`). `darksOf` keeps the room's darks where each should be.
-- `lib/flash.js` puts them together and does every pixel. `lib/filters.js` has the
-  blurs and edge-following filters they share.
+  than what's behind them, with no halos. The more light people are to get, the
+  harder they're cleaned.
+- `lib/scene.js` prints the room. `lookBehind` measures what's behind people (how
+  much daylight, sky, glare and lamplight, how light, how yellow), `mixFor` says
+  how much the photo is like each kind of scene, and `roomTable` mixes their
+  recipes, so two alike photos never jump apart. `lib/recipes.js` holds the
+  recipes, as small colour cubes in base64: sunny field, clear blue day, shade,
+  into the sun, dusk, dark, lamplit wall, dim room, night out. They're data, not
+  something to edit by hand.
+- `lib/flashPeople.js` works out the light on people: how much each part of them
+  gets, so every pore, hair and fold is the camera's own. It's set by their faces
+  (not their arms, which may be in the dark), judged against the brightest thing
+  they're wearing, so dark skin stays dark. It fills one-sided shade, keeps as much
+  of a face's own light and shade as the look does, and is white in place of
+  whatever colour the room threw on them: a white shirt under yellow lamps comes
+  out white, and hair a stage light made blue comes out black. Black hair and
+  clothes give little back.
+- `lib/flashShine.js` is the flash mirrored in their skin and eyes. Where a face
+  shines (`shinesOf`), and how big, was measured in the look: forehead, the cheekbone
+  nearer us, the bridge and tip of the nose, the chin. `lib/faces.js` finds the
+  eyes (one pattern tried everywhere, not a model), `noseOf` the nose, `turnOf`
+  how far the head's turned, and each shine goes on the nearest patch of bare skin
+  that'll hold it: never on brows, beards, glasses or a sliver between curls. Arms
+  and shoulders are rounded out from their outlines (`inflate`). Shine is more
+  light on skin, so it's golden and only its very middle is white, and pores break
+  it up. `glints` puts the flash's dot in eyes that are plainly open.
+- `lib/filmColour.js` is the print for people. `skinColour` puts somebody's usual
+  skin at the look's own lightness, colour and hue and lets the rest of it differ
+  from there, so a flushed cheek stays flushed. Fair hair has `hairColour`, and
+  clothes and dark hair a film print, `printColour`, which is also the whole look
+  with the flash off. Each is worked out once as a table and looked up per pixel.
+- `lib/flash.js` puts them together and does every pixel. Right at the outline a
+  pixel's part them and part wall, so it's split into the two colours first, or
+  there'd be a line. On a plain wall right behind them it adds the hard shadow a
+  flash throws to one side (`shadowOf`), and none outdoors. `lib/filters.js` has
+  the blurs and edge-following filters they share.
 
-The numbers were tuned on before-and-after pairs of the look, and on photos from
-real compact cameras with the flash on. Things that were tried and looked bad:
-painting shine onto fixed spots of a face (it looked like
-makeup: it has to follow the head's shape), developing skin, hair, clothes and room
-each their own way, and lifting blacks at night. Change the numbers
-with photos of people beside you, dark and pale skin both, and groups:
-faces are small there, and eyes are the first thing to go wrong. Look at someone
-from behind at night too: if the outline misses half of them, only half gets
-lit. `flash.test.js` holds the parts that matter (dark skin isn't bleached, eyes
-stay dark, no ring round heads, no grain).
+Things that were tried and looked bad: one recipe for skin and room together
+(everybody comes out one flat orange), white paint for shine (it looks like
+makeup), judging light by all the skin on show (arms in the dark make a face
+bleached), deciding each pixel at the outline by its colour (hair turns to a
+smudge), and lifting blacks at night. Change the numbers with photos of people
+beside you, dark and pale skin both, and groups: faces are small there, and eyes
+are the first thing to go wrong. Look at someone from behind at night too: if the
+outline misses half of them, only half gets lit. `flash.test.js` holds the parts
+that matter (dark skin isn't bleached, eyes stay dark, no ring round heads, no
+grain, whites stay white, no jump between alike scenes).
 
 It takes a few seconds, so it happens in the background, one shot after another
 (`queueShot` takes the promise), with the pixels worked on in

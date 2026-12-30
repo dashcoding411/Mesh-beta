@@ -105,10 +105,11 @@ function colours(px, Y, W, H, r, eps) {
  * Cleans and sharpens RGBA pixels in place. `who`, if there's anyone in it, is a
  * reader (lib/filters.js) of two maps: how much of a pixel is a person, and how
  * much is plain skin. What's behind them is cleaned but hardly sharpened, so
- * they stand out from it. Leaves the light of each pixel, cleaned but not
- * sharpened, in its alpha.
+ * they stand out from it. `push` is how much people are to be lit up, in logs:
+ * that brings up their noise as well, so they're cleaned harder for it. Leaves
+ * the light of each pixel, cleaned but not sharpened, in its alpha.
  */
-export function crispen(px, W, H, who = null) {
+export function crispen(px, W, H, who = null, push = 0) {
   const Y = new Float32Array(W * H);
   for (let i = 0, j = 0; i < Y.length; i++, j += 4) Y[i] = 0.299 * px[j] + 0.587 * px[j + 1] + 0.114 * px[j + 2];
   const { noise, soft } = measure(Y, W, H);
@@ -126,6 +127,7 @@ export function crispen(px, W, H, who = null) {
   const [a, b, mid, calm, sharp] = Array.from({ length: 5 }, () => new Float32Array(size));
   const [people, plain] = [new Float32Array(size).fill(0.35), new Float32Array(size)];
   const about = new Float32Array(2);
+  const harder = (1 + 0.5 * clamp(push - 0.6, 0, 1.6)) ** 2 - 1;
   const [under, more] = [new Float32Array(256), new Float32Array(256)];
   const limit = noise.map((tones) => tones.map((v) => clamp(v, 0.2, 5)));
   for (let from = 0; from < H; from += STRIP) {
@@ -156,7 +158,7 @@ export function crispen(px, W, H, who = null) {
       for (let i = 0; i < n; i++) {
         const v = next[i] < 0 ? 0 : next[i] > 255 ? 255 : next[i] | 0;
         const p = plain[i];
-        const keep = 1 - (under[v] + more[v] * p) / (power[i] + 1e-3);
+        const keep = 1 - ((under[v] + more[v] * p) * (1 + harder * people[i])) / (power[i] + 1e-3);
         if (keep <= 0) continue;
         const kept = (now[i] - next[i]) * keep;
         c[i] += kept;
