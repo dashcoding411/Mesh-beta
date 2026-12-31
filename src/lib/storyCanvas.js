@@ -3,7 +3,7 @@
 // what posts. Everything is laid out on a 9:16 frame in fractions of its
 // width (sizes) and of its width and height (positions).
 
-import { drawStamp } from "@/lib/camera/digicam";
+import { drawStamp } from "@/lib/camera/stampLight";
 import { stampText, stampWidth, STAMP_COLOR } from "@/lib/camera/stamp";
 
 export const FRAME_W = 1080;

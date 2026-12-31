@@ -84,6 +84,7 @@ export const PRIVACY = {
         ["To show you content", "Ordering your feed, suggesting accounts and suggesting circles, using the interaction signals and the interests you picked."],
         ["To keep Mesh safe", "Filtering hate speech and spam, limiting the reach of posts that may mock a group, rate-limiting posting, checking that the email confirming an account isn't a throwaway inbox, handling reports, suspending accounts that break the Community Guidelines, and enforcing circle rules. The filter runs on the text itself; it doesn't profile you. Messages are checked only on your own device (asking before you send hate, folding away hateful message requests), and nothing about them is sent to us."],
         ["Checking images", "Photos and videos you choose are checked for nudity and sexual content by a model that runs on your own device, before anything uploads. The check doesn't send the image or its result to us or anyone else; only an image that passes is uploaded. Our moderators may run the same check on public posts."],
+        ["Lighting Rolls photos", "For a Rolls photo taken with the flash on, your phone works out the outline of the people in it, so the flash's light falls on them. A model that runs on your own device does it. It doesn't work out who anyone is, and neither the outline nor the photo is sent anywhere for it."],
         ["To meet legal obligations", "Responding to lawful requests and to the eSafety Commissioner where required."],
       ],
     },

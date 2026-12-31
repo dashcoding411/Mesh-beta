@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, CameraOff, SwitchCamera, Volume2, VolumeX, X, Zap, ZapOff } from "lucide-react";
 import { useCamera } from "@/lib/hooks/useCamera";
-import { centreCrop, OUTPUT_LONG_SIDE } from "@/lib/camera/digicam";
 import { BLACK, holdBackground, waitForLight, waitForPicture } from "@/lib/camera/flashSync";
+import { centreCrop, LONG_SIDE } from "@/lib/camera/frame";
 import { stampText, STAMP_COLOR } from "@/lib/camera/stamp";
+import { askCamera, canFlash, fitStill, takeStill } from "@/lib/camera/still";
 import { encode, warmUpEncoder } from "@/lib/encode";
 import { inAppBrowser, isIOS, ownBrowser } from "@/lib/install";
 import { within } from "@/lib/within";
@@ -63,12 +64,16 @@ function useTurn() {
   // Only a real change re-lays the camera out.
   return useMemo(() => state, [state.turn, state.w, state.h]); // eslint-disable-line react-hooks/exhaustive-deps
 }
-// The most the camera offers, up to 4K: the 3:4 frame is cropped from it,
-// so more pixels in means a sharper photo out. A phone without much memory
-// gets a bit less, as a 4K viewfinder makes those stutter.
-const SIZE = (navigator.deviceMemory || 8) <= 4
-  ? { width: { ideal: 2560 }, height: { ideal: 1440 } }
-  : { width: { ideal: 3840 }, height: { ideal: 2160 } };
+// The whole sensor, 4:3 as a photo is, rather than the wide strip video uses.
+// An iPhone takes its photos at the size its video is open at, so that's a
+// photo's. Android takes them at their own size, so the viewfinder needs less,
+// and a phone without much memory less again.
+const SIZE = {
+  ...(isIOS() ? { width: { ideal: 4032 }, height: { ideal: 3024 } }
+    : (navigator.deviceMemory || 8) <= 4 ? { width: { ideal: 2048 }, height: { ideal: 1536 } }
+    : { width: { ideal: 3264 }, height: { ideal: 2448 } }),
+  frameRate: { ideal: 30 },
+};
 // Zoom like a compact's: up to 3x, driven by a slow motor (the whole range
 // in about 3.6 seconds) that spins up, and on letting go coasts a little and
 // eases to a stop, cropping the frame the way digicam zoom did. Its sound
@@ -89,10 +94,10 @@ const BAR = "w-full max-w-[min(100cqw,max(360px,calc((100cqh-190px)*0.75)))]";
 // Nothing here zooms, scrolls or selects text under a firm press.
 const PRESSABLE = { containerType: "size", touchAction: "none", WebkitTouchCallout: "none" };
 const read = (k, fallback) => { try { return localStorage.getItem(k) || fallback; } catch { return fallback; } };
-// Said once a visit: the back camera's flash isn't available in this
-// browser, and that this phone won't keep photos once Mesh is closed.
-let toldNoTorch = false;
+// Said once a visit: that this phone won't keep photos once Mesh is closed, and
+// that the sound an iPhone makes isn't ours to turn off.
 let toldNotKept = false;
+let toldSound = false;
 const write = (k, v) => { try { localStorage.setItem(k, v); } catch { /* storage blocked */ } };
 
 /**
@@ -109,7 +114,9 @@ export default function RollCamera({ roll, used, onClose }) {
   const [blink, setBlink] = useState(false); // the screen lighting a selfie
   const [shot, setShot] = useState(0); // shots this visit; each one replays the shutter
   const [kept, setKept] = useState(0); // of those, how many are safely on the phone: TAKEN
-  const [busy, setBusy] = useState(false); // taking one
+  const [busy, setBusy] = useState(false); // the phone's taking one
+  const busyRef = useRef(false);
+  const flying = useRef(0); // shots taken but not counted in `used` yet
   const shutterRef = useRef(null);
   const pressedAt = useRef(-Infinity); // when the shutter was last touched
   const trap = useFocusTrap();
@@ -127,7 +134,11 @@ export default function RollCamera({ roll, used, onClose }) {
   const { turn, w: screenW, h: screenH } = useTurn();
 
   const { videoRef, streamRef, status, problem, cameras, retry, frameReady } = useCamera({ facing, size: SIZE });
-  useEffect(() => { if (status === "live") shutterRef.current?.focus(); }, [status]);
+  useEffect(() => {
+    if (status !== "live") return;
+    shutterRef.current?.focus();
+    askCamera(streamRef.current?.getVideoTracks()[0]); // so the first shot doesn't wait to find out
+  }, [status, streamRef]);
 
   // The zoom. It moves every frame, so it paints the viewfinder and the zoom
   // bar directly rather than through React; the motor runs toward a target
@@ -293,7 +304,7 @@ export default function RollCamera({ roll, used, onClose }) {
     }
   };
   // How bright the picture is right now (0 to 255): the average of a tiny
-  // copy of the frame, for timing a shot to its flash (lib/camera/flashSync.js).
+  // copy of the frame, for timing a shot to its flash (lib/camera/flashSync.ts).
   const probeRef = useRef(null);
   const brightness = () => {
     const el = videoRef.current;
@@ -314,91 +325,145 @@ export default function RollCamera({ roll, used, onClose }) {
     if (el?.requestVideoFrameCallback) el.requestVideoFrameCallback(done);
   });
 
-  // What the viewfinder shows: the 4:3 middle, narrowed by the zoom, and no
-  // bigger than a photo's developed at. Turned sideways, the frames arrive the
-  // right way up for the world, so what it shows (and the shot) is a sideways 4:3.
+  // What the viewfinder shows, as a canvas: the 4:3 middle, narrowed by the
+  // zoom, and no bigger than a photo's developed at. Turned sideways, the frames
+  // arrive the right way up for the world, so what it shows (and the shot) is a
+  // sideways 4:3. `share` is how much of the video's long side it covers.
   const grab = (el) => {
     const whole = centreCrop(el.videoWidth, el.videoHeight, turn ? LANDSCAPE : PORTRAIT);
     const z = zoomRef.current;
     const w = Math.round(whole.w / z);
     const h = Math.round(whole.h / z);
-    const size = Math.min(1, OUTPUT_LONG_SIDE / Math.max(w, h));
-    const frame = document.createElement("canvas");
-    frame.width = Math.round(w * size);
-    frame.height = Math.round(h * size);
-    const g = frame.getContext("2d");
+    const size = Math.min(1, LONG_SIDE / Math.max(w, h));
+    const canvas = Object.assign(document.createElement("canvas"), { width: Math.round(w * size), height: Math.round(h * size) });
+    const g = canvas.getContext("2d");
     g.imageSmoothingQuality = "high";
-    g.drawImage(el, Math.round(whole.x + (whole.w - w) / 2), Math.round(whole.y + (whole.h - h) / 2), w, h, 0, 0, frame.width, frame.height);
-    return frame;
+    g.drawImage(el, Math.round(whole.x + (whole.w - w) / 2), Math.round(whole.y + (whole.h - h) / 2), w, h, 0, 0, canvas.width, canvas.height);
+    return { canvas, share: Math.max(w, h) / Math.max(el.videoWidth, el.videoHeight) };
+  };
+
+  // `itsOwn` is when the phone makes a sound itself, as an iPhone does for a photo.
+  const theClick = (itsOwn = false) => {
+    if (sound && !itsOwn) shutterClick();
+    setShot((n) => n + 1);
+  };
+
+  // A shot's only taken once it's safely kept, and saves by itself from there.
+  const keep = async (canvas, lit) => {
+    const jpeg = await encode(canvas, "image/jpeg", FRAME_QUALITY);
+    canvas.width = canvas.height = 0;
+    if (!(await takeShot(roll, await jpeg.arrayBuffer(), { flash: lit, mirrored })) && !toldNotKept) {
+      toldNotKept = true;
+      toast({ tone: "info", title: "Keep Mesh open until your shots save", body: "This phone won't keep them if you close it." });
+    }
+    setKept((n) => n + 1);
   };
 
   const shoot = async () => {
-    if (status !== "live" || busy || left <= 0) return;
-    const ready = frameReady();
-    setBusy(true);
+    if (status !== "live" || left - flying.current <= 0) return;
+    const el = videoRef.current;
+    const track = streamRef.current?.getVideoTracks()[0];
     if (!isIOS()) shutterBuzz();
     if (sound) wakeShutter();
-    let frame = null;
-    let lit = false;
-    // Whether the flash really lit the shot, which picks its look: with the
-    // flash on but none available, it's a natural-light photo.
-    let fired = false;
-    // Earlier shots being checked wait until this one's taken.
+    // The phone's still taking the last one, which can be a second or two with
+    // its flash. This one's what is in the viewfinder now, so no press is missed.
+    if (busyRef.current) {
+      if (!el?.videoWidth || brightness() < BLACK) return;
+      flying.current += 1;
+      try {
+        const { canvas } = grab(el);
+        theClick();
+        await keep(canvas, flash);
+      } catch (err) {
+        console.warn("Couldn't take a quick shot.", err);
+      } finally {
+        flying.current -= 1;
+      }
+      return;
+    }
+
+    const ready = frameReady();
+    const front = mirrored;
+    let torched = false;
+    // Earlier shots being developed and checked wait until this one's taken.
     const resume = holdBackground();
-    const lightsOut = () => {
-      if (lit) torch(false);
-      lit = false;
+    let using = true;
+    // Lets the camera go for the next shot, which may start before this one's kept.
+    const free = () => {
+      if (!using) return;
+      using = false;
+      if (torched) torch(false);
       setBlink(false);
       resume();
+      busyRef.current = false;
+      setBusy(false);
     };
+    busyRef.current = true;
+    setBusy(true);
+    flying.current += 1;
+    let view = null;
+    const look = () => { if (view) view.canvas.width = view.canvas.height = 0; view = grab(el); };
     try {
-      const el = videoRef.current;
       if (!(await ready) || !el?.videoWidth) {
         toast({ tone: "error", title: "The camera isn't showing a picture yet", body: "Try again, or close the camera and open it again. No shot was used." });
         return;
       }
       const wait = { read: brightness, next: nextFrame };
-      if (flash) {
-        const before = brightness();
-        // The screen lights a selfie; the torch, the back camera. Either way
-        // the shot waits until the light shows in the picture and the
-        // camera's exposure has settled on it.
-        if (mirrored) {
-          setBlink(true);
-          fired = true;
-          await waitForLight({ before, ...wait, maxMs: 700 });
-        } else if ((lit = await torch(true))) {
-          fired = true;
-          await waitForLight({ before, ...wait, maxMs: 1000 });
-        } else if (!toldNoTorch) {
-          toldNoTorch = true;
-          toast({ tone: "info", title: "No flash in this browser", body: "Shots use the light that's there. Selfies still get the screen's flash." });
+      const itsOwn = isIOS() && Boolean(await askCamera(track));
+      let blob = null;
+      let dark = false;
+      // What lit it. With the flash on, that's the phone's own if it can be fired
+      // from here, or its torch. Failing those, or for a selfie, whose light is
+      // the screen going white, a flash's light is worked out as it develops.
+      let lit = flash;
+      if (flash && !front) {
+        if (await canFlash(track)) {
+          dark = brightness() < BLACK;
+          look();
+          blob = await takeStill(track, { flash: true });
         }
+        if (!blob) {
+          const before = brightness();
+          torched = await torch(true);
+          if (torched) await waitForLight({ before, ...wait, maxMs: 1000 });
+        }
+        if (blob || torched) lit = "real";
+      } else if (flash) {
+        const before = brightness();
+        setBlink(true);
+        await waitForLight({ before, ...wait, maxMs: 700 });
       }
-      // A black picture (the camera only just back, or nothing to see) gets a
-      // moment to come through, and isn't taken if it doesn't.
-      if (await waitForPicture({ ...wait, maxMs: 500 }) < BLACK) {
-        toast({ tone: "error", title: "Too dark to see anything", body: flash ? "Try somewhere with a little light. No shot was used." : "Turn the flash on, or find some light. No shot was used." });
-        return;
+      if (blob) theClick(itsOwn); // as it fires, not before, or people move
+      else {
+        // A black picture (the camera only just back, or nothing to see) gets a
+        // moment to come through, and isn't taken if it doesn't.
+        if (await waitForPicture({ ...wait, maxMs: 500 }) < BLACK) {
+          toast({ tone: "error", title: "Too dark to see anything", body: flash ? "Try somewhere with a little light. No shot was used." : "Turn the flash on, or find some light. No shot was used." });
+          return;
+        }
+        look();
+        theClick(itsOwn && !torched);
+        if (!torched) blob = await takeStill(track);
       }
-      frame = grab(el);
-      lightsOut();
-      if (sound) shutterClick();
-      setShot((n) => n + 1);
-      // It's only taken once it's safely kept, and saves by itself from there.
-      const jpeg = await encode(frame, "image/jpeg", FRAME_QUALITY);
-      if (!(await takeShot(roll, await jpeg.arrayBuffer(), { flash: fired, mirrored })) && !toldNotKept) {
-        toldNotKept = true;
-        toast({ tone: "info", title: "Keep Mesh open until your shots save", body: "This phone won't keep them if you close it." });
+      free();
+      if (blob && !sound && itsOwn && !toldSound) {
+        toldSound = true;
+        toast({ tone: "info", title: "That sound is your iPhone's", body: "It makes it for every photo. Your phone's silent switch turns it off." });
       }
-      setKept((n) => n + 1);
+      // The phone's photo, cut to what the viewfinder showed. The frame from the
+      // viewfinder does if it's no better, or there's no telling which way up it goes.
+      const fired = lit === "real";
+      const photo = blob && await fitStill(blob, view.canvas, view.share, { held: turn, front, sure: !fired });
+      if (photo && (fired || photo.width >= view.canvas.width * 0.8)) await keep(photo, lit);
+      else if (dark) toast({ tone: "error", title: "Too dark to see anything", body: "Get closer, or find some light. No shot was used." });
+      else await keep(view.canvas, blob && fired ? true : lit); // (without the flash's light in it)
     } catch (err) {
       console.warn("Couldn't take a shot.", err);
       toast({ tone: "error", title: "Couldn't take that shot", body: "No shot was used." });
     } finally {
-      lightsOut();
-      if (frame) frame.width = frame.height = 0;
-      setBusy(false);
+      free();
+      flying.current -= 1;
+      if (view) view.canvas.width = view.canvas.height = 0;
     }
   };
 
@@ -473,7 +538,7 @@ export default function RollCamera({ roll, used, onClose }) {
         Its scale (zoom, and the mirror for a selfie) is set by paintZoom. */}
     <video ref={videoRef} autoPlay muted playsInline aria-hidden="true" style={turn ? { width: "100cqh", height: "100cqw" } : undefined}
       className={`object-cover ${turn ? "absolute left-1/2 top-1/2 max-w-none" : "h-full w-full"} ${
-        roll.film === "mono" ? "[filter:grayscale(1)_contrast(1.08)]" : flash ? "[filter:contrast(1.05)_saturate(1.05)]" : "[filter:contrast(0.94)_saturate(0.9)_sepia(0.06)]"}`} />
+        roll.film === "mono" ? "[filter:grayscale(1)_contrast(1.1)]" : "[filter:contrast(1.08)_saturate(1.1)]"}`} />
     {status === "starting" && <span className="absolute inset-0 flex items-center justify-center" role="status" aria-label="Opening the camera"><Spinner /></span>}
     {(status === "denied" || status === "unavailable") && (
       <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-8 text-center">

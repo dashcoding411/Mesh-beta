@@ -126,7 +126,7 @@ export default function Camera({ onClose, onDone, onLibrary, onCapture, actions,
     ctx.drawImage(el, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, canvas.width, canvas.height);
     if (!motionReduced()) { setFlash(true); setTimeout(() => setFlash(false), 180); }
     encode(canvas, "image/jpeg", 0.92).catch(() => null).then((blob) => {
-      // Emptied straight away: Safari frees canvas memory slowly (see lib/camera/digicam.js).
+      // Emptied straight away: Safari frees canvas memory slowly (see lib/camera/frame.js).
       canvas.width = canvas.height = 0;
       if (!blob) { setNotice("That photo couldn't be saved. Try again."); return; }
       const file = new File([blob], `mesh-${Date.now()}.jpg`, { type: "image/jpeg" });

@@ -21,7 +21,8 @@ export interface Shot {
   rollId: string;
   /** When it was taken, in ms. */
   takenAt: number;
-  flash: boolean;
+  /** Lit as a flash would, or "real" if the phone's own flash was on it. */
+  flash: boolean | "real";
   mirrored: boolean;
   /** Black and white film. */
   mono: boolean;

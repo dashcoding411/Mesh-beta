@@ -151,8 +151,10 @@ Composite indexes are declared in `firestore.indexes.json`.
   missing can't loop; if it was only the connection, it doesn't. Nor does it
   while something holds it (`holdReload`: the roll camera, say).
 - **Heavy work runs in workers** (`lib/jobWorker.ts`), so the page never
-  freezes: developing roll shots (`lib/camera/developWorker.js`), the image
-  check (`lib/safety/imageCheckWorker.js`) and, except on iPhones, which have
+  freezes: developing roll shots (`lib/camera/developWorker.js`), finding the
+  people in them (`lib/camera/finderWorker.js`; on the page in Safari and on
+  iPhones, where a worker can't have the graphics chip), the image check
+  (`lib/safety/imageCheckWorker.js`) and, except on iPhones, which have
   no need of it, making JPEGs (`lib/encodeWorker.js`). Where there's no
   worker to be had, or it fails, the same job is done on the page.
 - **Builds are repeatable.** The same code builds to the same file names
@@ -681,11 +683,11 @@ readers, and the rules run the hate filter over them; the editor runs
   share sheet only opens straight after a tap). Made on the device; nothing
   is uploaded.
 
-## Rolls camera (`features/rolls/RollCamera.jsx`, `lib/camera/digicam.js`, `lib/camera/shutter.js`)
+## Rolls camera (`features/rolls/RollCamera.jsx`, `lib/camera`)
 
 **Holding up through a night** (November and December 2026 fixes):
 
-- The flash (`torch`) is applied with the constraints the camera was opened
+- The torch is applied with the constraints the camera was opened
   with: `applyConstraints` replaces them all, and some phones fell back to
   their smallest picture after the first flash, changing the viewfinder's
   shape and softening every later shot.
@@ -697,8 +699,9 @@ readers, and the rules run the hate filter over them; the editor runs
   (a keyboard, a screen reader) takes a photo.
 - Messages show at the top while a camera is open (`data-messages="top"` in
   `index.css`): at the bottom they covered the shutter.
-- The shutter is ready again as soon as the frame is kept, about a twentieth
-  of a second; developing happens later, one shot at a time. Neither a
+- No press is missed. The phone can take a second or two over a photo with its
+  flash; a press meanwhile keeps what's in the viewfinder, lit as it develops.
+  Developing happens later, one shot at a time. Neither a
   stalled preview nor a torch that doesn't answer holds it up for more than a
   second and a half. Every canvas is emptied once used (`width = height = 0`):
   Safari frees canvas memory slowly, and a run of shots could use up its
@@ -708,32 +711,64 @@ readers, and the rules run the hate filter over them; the editor runs
 - The camera's turn (`useTurn`) is read again 150 ms and 600 ms after the
   phone turns, since the angle and the window's size can arrive apart.
 
-**The flash** (`lib/camera/flashSync.js`, 23 November 2026). A phone's torch takes
-a moment to come on, the picture arrives a few frames late, and the exposure
-then settles, so a fixed wait sometimes caught the frame before the light.
-The shot now waits until the light shows in the picture (the brightness of a
-32x24 copy of each frame rises) and has held steady for two frames, up to a
-second; in a bright place it only waits a moment, and time the phone was too
-busy to look doesn't count against the wait. While a shot is being taken,
-earlier shots' developing and image checks wait (`holdBackground`,
-`backgroundTurn`): where there's no worker for them, they'd freeze the timing
-at exactly the wrong moment. A selfie's flash fills the whole screen
-with white. The look follows whether the flash really fired: with the flash
-switched on but no torch in the browser (said once a visit), it's the
-natural-light look, not the flash's. A pitch-black frame isn't taken, and no
-shot is used.
+**Taking the photo** (`lib/camera/still.js`, 31 December 2026). A shot is a
+proper photo from the phone's camera (`ImageCapture`: Chrome on Android, Safari
+and the app from iOS 18.4), not a frame of its video, which is smaller and
+softer. The camera is opened at 4:3, the whole sensor. An iPhone's photos are
+only as big as its video, so there it's opened at 4032 x 3024; Android is asked
+for a photo that size, whatever its video. The photo is turned and cut to what
+the viewfinder showed by matching the two (`lineUp`), since iPhones don't say
+which way up they were. Where there's no `ImageCapture`, or it fails (it's then
+left alone until the camera's reopened), or the photo's no better, the frame
+from the viewfinder is used. An iPhone makes its own shutter sound for a photo,
+so ours stays quiet; that's said once if the camera's sound is off.
 
-**High quality, the same look in any light** (`developFrame`, same date).
-Every shot develops at 2048 px on the long side: a smaller crop (zoomed in,
-or a camera that sends less) is enlarged smoothly and given its crispness
-back (`sharpen`: brightness only, gently, leaving flat areas and their noise
-alone), so the grain sits on a clean, full-size picture, never a small, soft
-one blown up. Before the look, a frame is evened out only as far as it needs
-(`frameStats`, `evenOut`): a strong colour cast pulled back to a mild one (a
-mild one, like a warm shop window, is kept), a hazy frame's blacks deepened,
-a dim one brightened within limits (never with the flash, whose dark
-backgrounds are the point), and a noisy one's coloured speckle cleaned off
-(`quietColour`). A well-exposed photo goes through exactly as before.
+**The flash.** With the flash on, in order: the phone's real flash
+(`fillLightMode: "flash"`), its torch, or, if neither can be had from the
+browser, a flash's light worked out as the photo develops. A selfie's is the
+white screen, too weak to be more than a help, and the rest is worked out. A
+torch takes a moment to come on, the picture arrives a few frames late, and the
+exposure then settles, so a fixed wait sometimes caught the frame before the
+light (`lib/camera/flashSync.ts`). The shot waits until the light shows in the
+picture (the brightness of a 32x24 copy of each frame rises) and has held steady
+for two frames, up to a second; in a bright place it only waits a moment, and
+time the phone was too busy to look doesn't count against the wait. While a
+shot is being taken, earlier shots' developing and image checks wait
+(`holdBackground`, `backgroundTurn`): where there's no worker for them, they'd
+freeze the timing at exactly the wrong moment. A pitch-black frame isn't taken,
+and no shot is used.
+
+**The look** (`lib/camera/look`, 31 December 2026). A compact camera with its
+flash on: golden, lit skin with a small crisp shine, real blacks, and a room
+that falls away behind in rich film colours. It's worked out from the
+camera's own pixels, never drawn or made up, and `flash.js` runs it:
+
+- `people.js` finds who's in the photo: a small model
+  (`src/assets/people`, 4 MB, downloaded once, the first time) traces their
+  outline and which of it is hair, skin or clothes. It's the only part that isn't
+  plain arithmetic, it runs on the phone, and the photo isn't sent anywhere for
+  it. `outline.js` follows that outline to the pixel and `faces.js` works out where
+  eyes and mouths are.
+- `flashPeople.js` gives them a flash's worth of light, and takes off whatever
+  colour the room threw on them. It's worked out in broad, soft maps, about half
+  a face at a time, and never spot by spot: earlier versions that relit each
+  shadow by itself left patches that looked like bad make-up.
+- `scene.js` prints what's behind them, by one recipe for the whole photo that
+  depends on the kind of scene. `filmColour.js` has the colours, `flashShine.js`
+  the shine on skin and the glint in eyes, and `detail.js` cleans off noise and
+  makes the photo crisp.
+
+The recipes (`recipes.js`) were measured from before-and-after pairs of the
+look, lined up pixel for pixel. A photo the real flash lit gets the same
+colours and shine without a second flash's light. With nobody in it, or the flash off,
+the whole photo's printed one way. If who's in it can't be worked out yet (no
+signal the first time), the shot waits, and after eight tries with a
+connection it's developed without the flash's light (`develop.ts`,
+`data/rollShots.js`). It takes a few seconds on a recent phone.
+
+A photo is as big as the camera gives, up to 2880 px on its long side; a small
+crop (zoomed in, or an old camera) is enlarged to 2048. It's kept at full
+quality, with a 640 px copy for the roll's grid (`digicam.js`, `frame.js`).
 
 The roll camera is a mid-2000s compact. Shots get a buzz, a synthesised
 shutter click, blades and "TAKEN". Zoom is a W/T rocker (held), a pinch, or
@@ -745,30 +780,11 @@ gear ticks, nothing below about 700 Hz) is driven by the same speed every
 frame, so volume, pitch and ticking rise and fall with the movement; zooming
 out runs a little lower. A W–T bar shows while zooming. It paints the viewfinder and the
 bar directly (a CSS scale) rather than re-rendering, and the shot crops the
-frame by the zoom, as a compact's digital zoom did. The develop step
-(`developFrame`) picks its look from the flash switch (`LOOKS`): with the
-flash, an early-2000s compact (more contrast, black at about 8, punchier
-primaries, little warming, a hard centre pop falling off to the corners);
-without it, warm 35mm film tuned against scanned disposable-camera rolls
-(black lifted to a murky 19 or so, cool teal shadows, blues and teals kept
-richer, softer, amber, a gentle vignette, heavier grain). Both: a 3x3 binomial blur
-(`softCopy`, about 0.7 px) blended in to take off the phone's sharpening; a
-monotone-cubic tone curve with a little upper-mid punch and a soft
-shoulder (white about 240); gold highlights, with slightly magenta shadows under flash;
-per-pixel colour (`filmColour`: reds and oranges warmer, skin a touch
-brighter, yellows toward orange, greens toward olive and quieter, blues
-toward cyan and quieter, muted colours lifted and loud ones calmed); a
-faint red-cyan fringe toward the corners (`lensFringe`, up to 1 px); a
-cheap lens's softness, sharp in the middle and blending toward a
-scaled-down-and-up blur at the edges and corners (`lensBlur`); grain like a
-scanned roll, in soft clumps of two sizes, mostly brightness with a faint
-colour speckle, peaking in the mid-tones but running through shadows and
-sky; faint warm halation round the brightest spots (screened, so it can't
-pass white); and the date stamp. The stamp is LED seven-segment digits
-(`lib/camera/stamp.js`, shared with the on-screen `SevenSeg` readouts and the story
-sticker) drawn as light, like a film camera's date back: soft-edged, a hot
-amber core, a red-orange bleed and grain, screened on so it fades over a
-bright sky (`drawStamp`, built once per size and cached).
+frame by the zoom, as a compact's digital zoom did. The date stamp
+is LED seven-segment digits (`lib/camera/stamp.ts`, shared with the on-screen
+`SevenSeg` readouts and the story sticker) drawn as light, like a film camera's
+date back: soft-edged, a hot amber core and a red-orange bleed, screened on so
+it fades over a bright sky (`stampLight.js`, built once per size and cached).
 
 Links never open in M.A.T.H: tapped in Messages or another app, a roll link
 opens in Safari or that app's own browser, each signed in separately. So the

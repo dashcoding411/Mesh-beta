@@ -93,7 +93,7 @@ src/
     ui/                 design-system primitives (Button, Dialog, Tabs, …)
   data/                 Firestore access by domain; index.js re-exports it all
   lib/                  logic shared across features and the data layer
-    camera/             camera, film look (digicam), flash timing, QR
+    camera/             camera, the Rolls look, flash timing, QR
     hooks/              shared React hooks
     safety/             content filter, fake-crowd checks, image checks, age rules
   legal/                policy documents as data

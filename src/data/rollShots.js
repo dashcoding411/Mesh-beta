@@ -90,6 +90,12 @@ async function whyRefused({ id, uid, rollId }) {
   return Object.assign(new Error(`Mesh couldn't add a photo to "${roll.title}".`), { retryable: tries < 5 });
 }
 
+// A flash can't light a photo until the phone has downloaded what finds the
+// people in it (lib/camera/finder.ts). After this many tries with a connection,
+// about four minutes, a shot's developed without it rather than kept waiting.
+const TRIES_FOR_FLASH = 8;
+const undeveloped = new Map(); // shot id -> tries
+
 const refusalListeners = new Set();
 
 const saver = createSaver({
@@ -97,9 +103,15 @@ const saver = createSaver({
   onRefused: (shot, err) => refusalListeners.forEach((l) => l(err, shot)),
   steps: {
     who: () => me() || "",
-    async develop({ flash, mirrored, mono, takenAt }, frame) {
+    async develop({ id, flash, mirrored, mono, takenAt }, frame) {
       const { develop } = await import("@/lib/camera/develop");
-      return develop(frame, { flash, mirrored, mono, date: new Date(takenAt) });
+      const tries = undeveloped.get(id) || 0;
+      try {
+        return await develop(frame, { flash, mirrored, mono, date: new Date(takenAt) }, { makeDo: tries >= TRIES_FOR_FLASH });
+      } catch (err) {
+        if (navigator.onLine) undeveloped.set(id, tries + 1);
+        throw err;
+      }
     },
     async check(_shot, picture) {
       await backgroundTurn(); // not while the camera's timing a flash

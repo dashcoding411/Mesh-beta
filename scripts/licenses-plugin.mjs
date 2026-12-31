@@ -1,9 +1,14 @@
 // Build step: writes licenses.txt, the name, version, licence and licence
-// text of every open-source package that ends up in the app's bundle, as
-// their licences (MIT, ISC, Apache and so on) ask.
+// text of every open-source package that ends up in the app's bundle, and of
+// anything else in it that others made, as their licences (MIT, ISC, Apache
+// and so on) ask.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+
+// What isn't from a package: a folder each, with a NOTICE.txt saying what it
+// is, whose, and what Mesh changed, and the LICENSE.txt it came with.
+const FOLDERS = ["src/assets/people"];
 
 /** The package directory a bundled file belongs to, or null for Mesh's own code. */
 export function packageDirOf(id) {
@@ -41,7 +46,7 @@ export default function licenses() {
       const list = [...packages.values()].sort((a, b) => a.name.localeCompare(b.name));
       const body = [
         "Mesh is built with these open-source packages. Thank you to everyone who made them.",
-        `${list.length} packages.`,
+        `${list.length} packages, and what's listed after them.`,
         "",
         ...list.map((p) => [
           "-".repeat(72),
@@ -50,6 +55,10 @@ export default function licenses() {
           "",
           p.text || "(No licence file was included in the package; see its licence field above.)",
           "",
+        ].join("\n")),
+        ...FOLDERS.map((dir) => [
+          "-".repeat(72),
+          ...["NOTICE.txt", "LICENSE.txt"].map((f) => `${readFileSync(join(dir, f), "utf8").trim()}\n`),
         ].join("\n")),
       ].join("\n");
       this.emitFile({ type: "asset", fileName: "licenses.txt", source: body });
