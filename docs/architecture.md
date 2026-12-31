@@ -553,7 +553,8 @@ few numbers. So the two are done separately and meet at the outline.
   edges. `peopleIn` in `lib/flashPeople.js` then puts right what the model often
   gets wrong, by colour: jeans taken for skin, a flower for hair, a lock of fair
   hair for the dress it lies on, grass between things they hold. `addMissedSkin`
-  finds what it leaves out, like the shaded side of a hand round a glass.
+  finds what it leaves out, like the shaded side of a hand round a glass, and
+  `mend` closes seams across plain cloth, where the photo has no edge for one.
 - `lib/detail.js` cleans and sharpens the photo first, as light brings up noise:
   layer by layer, whatever's no stronger than the noise in its flattest parts
   mostly goes (a little stays, or skin looks like wax), then what's left is brought

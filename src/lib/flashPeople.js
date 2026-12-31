@@ -72,6 +72,7 @@ export function peopleIn(who, { rgb, lin, Y, w, h }) {
   const m = each(n, (i) => clamp(hair[i] + skin[i] + rest[i]));
   if (m.reduce((a, b) => a + b, 0) < n * 0.0015) return null;
   settle(m, [hair, skin, rest], lin, w, h);
+  mend(m, [hair, skin, rest], rgb, w, h);
   addMissedSkin({ m, hair, skin, rest }, { lin, Y, w, h });
   // Hair fades out in wisps, but a sleeve or an arm ends in a line.
   for (let i = 0; i < n; i++) {
@@ -160,6 +161,40 @@ function shadeOnCloth(cloth, { lin, Y, lg, w, h }, wide) {
     const most = 0.35 + 1.3 * ease(0.2, 0.6, Math.abs(lit[1][i] - 1) + Math.abs(lit[2][i] - 1));
     return x * same * (1 - ease(most, 1.8 * most + 0.2, -x));
   });
+}
+
+// A seam across somebody's shirt, or a patch of plain wall taken for one, has no
+// edge in the photo to be there for. So how much is them spreads over whatever's
+// plain, stopping at edges (a recursive filter, Gastal and Oliveira's), and where
+// that disagrees with the outline outright, it's right.
+function mend(m, maps, rgb, w, h) {
+  const n = w * h;
+  const far = Math.max(w, h) * 0.08;
+  const [r, g, b] = rgb;
+  const step = (i, j) => 1 + (far * (Math.abs(r[i] - r[j]) + Math.abs(g[i] - g[j]) + Math.abs(b[i] - b[j]))) / (0.08 + 0.5 * (g[i] + g[j])); // (as eyes see it: a small step in the dark is a big one)
+  const [across, down] = [each(n, (i) => (i % w ? step(i, i - 1) : 0)), each(n, (i) => (i >= w ? step(i, i - w) : 0))];
+  const flat = Float32Array.from(m);
+  for (let pass = 2; pass >= 0; pass--) {
+    const fade = (-Math.SQRT2 * Math.sqrt(63)) / (far * Math.sqrt(3) * 2 ** pass);
+    const [along, up] = [across, down].map((d) => d.map((v) => Math.exp(fade * v)));
+    for (let y = 0; y < h; y++) {
+      const o = y * w;
+      for (let i = o + 1; i < o + w; i++) flat[i] += along[i] * (flat[i - 1] - flat[i]);
+      for (let i = o + w - 2; i >= o; i--) flat[i] += along[i + 1] * (flat[i + 1] - flat[i]);
+    }
+    for (let i = w; i < n; i++) flat[i] += up[i] * (flat[i - w] - flat[i]);
+    for (let i = n - w - 1; i >= 0; i--) flat[i] += up[i + w] * (flat[i + w] - flat[i]);
+  }
+  const beside = nearAll(maps, each(n, (i) => m[i] + 1e-4), w, h, Math.max(w, h) * 0.012);
+  for (let i = 0; i < n; i++) {
+    const sure = ease(0.12, 0.35, Math.abs(flat[i] - m[i]));
+    if (sure < 0.01) continue;
+    const to = m[i] + (ease(0.2, 0.8, flat[i]) - m[i]) * sure;
+    // What's added is what's beside it: more shirt, or more arm.
+    const all = beside[0][i] + beside[1][i] + beside[2][i] + 1e-4;
+    maps.forEach((map, k) => { map[i] = to > m[i] ? map[i] + (to - m[i]) * (beside[k][i] / all) : map[i] * (to / Math.max(m[i], 1e-4)); });
+    m[i] = to;
+  }
 }
 
 // The shaded side of a hand round a glass, a fingertip or the edge of an arm can
@@ -345,6 +380,8 @@ export function lightPeople({ m, s, hair, skin, rest, head, gold }, photo, { sce
     if (gain > 0) {
       // Indoors, a coloured sleeve as light as skin has a lamp on it already, so it hardly needs more. And no colour glows.
       onCloth -= (1 - 0.75 * day) * (1 - pale[i]) * (1 - dark) * Math.min(0.75 * onCloth, 0.55 * Math.max(0, clothLight[i] - middle + 0.7));
+      // Under a blue sky, cloth that's lighter than skin and isn't blue itself has the sun on it, which a flash hardly adds to.
+      onCloth *= 1 - 0.85 * mix.clearDay * ease(0.2, 0.8, clothNear[i] - middle) * (1 - ease(-0.05, 0.2, onClothes[2][i] - onClothes[0][i]));
       // Nor does a glass in their hand, with the lights behind showing through it.
       onCloth *= 1 - (1 - day) * ease(0.3, 1, clothNear[i] - middle) * ease(0.6, 0.35, large[i]);
       const most = Math.max(clothNear[i] - 0.6 * mix.nightOut, Math.log(0.28 - 0.14 * mix.nightOut + 0.62 * pale[i]));

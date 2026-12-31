@@ -268,6 +268,14 @@ describe("the Rolls flash", () => {
     expect(light(after, 140, 110)).toBeLessThan(light(paint(colours), 140, 110) + 2);
   });
 
+  it("mends a seam the outline leaves across a shirt, where the photo has no edge", () => {
+    const seam = (x, y) => (kindAt(x, y) === "clothes" && Math.abs(y - 200) < 5 && x > 70 && x < 112 ? "room" : kindAt(x, y));
+    const colours = { ...dim, room: [150, 144, 136], clothes: [92, 60, 66] };
+    const px = paint({ ...colours, room: (x, y) => (kindAt(x, y) === "clothes" ? colours.clothes : colours.room) }, seam);
+    develop(px, W, H, seen(seam));
+    expect(Math.abs(light(px, 90, 200, 1) - light(px, 90, 215, 1))).toBeLessThan(3);
+  });
+
   it("turns hair that a stage light made blue back to black", () => {
     const after = lit({ ...dim, hair: [34, 30, 120] });
     const [L, a, b] = lab(after, 90, 48);
