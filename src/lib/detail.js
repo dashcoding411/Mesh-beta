@@ -1,8 +1,9 @@
 // Makes a photo clean and crisp before it's lit. Light worked out for a dark
 // photo brings up its noise too, and phones leave dim ones soft and blotchy. So:
-// - what's only noise goes. The photo is split into layers, from the finest
-//   detail to broad shapes, and in each, anything no stronger than the noise in
-//   its flattest parts is smoothed away. Real detail is stronger, and stays;
+// - what's only noise mostly goes. The photo is split into layers, from the
+//   finest detail to broad shapes, and in each, anything no stronger than the
+//   noise in its flattest parts is smoothed down. Real detail is stronger, and
+//   stays, and so does a little of the rest: skin with nothing on it looks like wax;
 // - colour is cleaned harder than light, as eyes hardly see fine detail in it,
 //   and settled on the light's own edges, so it never bleeds past one;
 // - then the detail that's left is made as strong as a sharp photo has it: a lot
@@ -147,6 +148,7 @@ export function crispen(px, W, H, who = null, push = 0) {
       const power = boxMean(d, W, h, Math.max(1, Math.min(5, 1 << k)));
       // What counts as noise at each brightness, and how much more does on plain skin.
       const strict = [1.35, 1.4, 1.3, 1.1][k];
+      const least = [0.3, 0.35, 0.4, 0.5][k];
       for (let v = 0; v < 256; v++) {
         const t = clamp(((v + 0.5) / 256) * TONES - 0.5, 0, TONES - 1);
         const j = t | 0;
@@ -158,8 +160,7 @@ export function crispen(px, W, H, who = null, push = 0) {
       for (let i = 0; i < n; i++) {
         const v = next[i] < 0 ? 0 : next[i] > 255 ? 255 : next[i] | 0;
         const p = plain[i];
-        const keep = 1 - ((under[v] + more[v] * p) * (1 + harder * people[i])) / (power[i] + 1e-3);
-        if (keep <= 0) continue;
+        const keep = Math.max(least, 1 - ((under[v] + more[v] * p) * (1 + harder * people[i])) / (power[i] + 1e-3));
         const kept = (now[i] - next[i]) * keep;
         c[i] += kept;
         s[i] += kept * (1 + (strong + less * p) * people[i]);

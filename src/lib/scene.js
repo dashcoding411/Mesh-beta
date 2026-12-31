@@ -71,6 +71,11 @@ export function mixFor({ day, mid, land, sky, glare, warm, blue, gold }, skin = 
   };
 }
 
+// In some kinds of scene the look leaves a fair face pink, in others golden.
+const PINK = { field: 0, clearDay: 0, wall: 0, nightOut: 0, shade: 1, dusk: 0.9, dark: 0.8, room: 0.8, intoSun: 0.6 };
+/** How pink a fair face comes out, 0 to 1, for what `mixFor` gave. */
+export const pinkIn = (mix) => Object.entries(mix).reduce((sum, [name, share]) => sum + share * PINK[name], 0);
+
 const opened = new Map();
 function open(name) {
   if (!opened.has(name)) opened.set(name, Uint8Array.from(atob(RECIPES[name]), (c) => c.charCodeAt(0)));

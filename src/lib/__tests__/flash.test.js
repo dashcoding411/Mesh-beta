@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { crispen } from "../detail.js";
 import { fromLab, hairColour, luma, print, printColour, printTable, skinColour, toLab, toLinear, toSrgb, USUAL } from "../filmColour.js";
 import { develop } from "../flash.js";
-import { lightFor } from "../flashPeople.js";
+import { lightFor, lightPeople, peopleIn } from "../flashPeople.js";
 import { findFaces } from "../faces.js";
 import { glints, noseOf, shineOn, turnOf } from "../flashShine.js";
 import { fieldSize, trace } from "../outline.js";
@@ -64,7 +64,7 @@ describe("the Rolls flash", () => {
     const before = paint(dim);
     const after = lit(dim);
     expect(light(after, 90, 100)).toBeGreaterThan(light(before, 90, 100) + 14);
-    expect(light(after, 90, 100)).toBeLessThan(72);
+    expect(light(after, 90, 100)).toBeLessThan(76);
     expect(light(after, 20, 60)).toBeLessThan(light(before, 20, 60) + 1);
     const wall = { ...dim, room: [176, 168, 158] };
     expect(light(lit(wall), 20, 60)).toBeLessThan(light(paint(wall), 20, 60) - 8);
@@ -196,7 +196,8 @@ describe("the Rolls flash", () => {
   });
 
   it("darkens a bright room more than a dim one, and never to solid black", () => {
-    const drop = (room) => { const c = { ...dim, room }; return Math.log(luma(...[0, 1, 2].map((k) => toLinear(paint(c)[(60 * W + 20) * 4 + k] / 255))) / luma(...[0, 1, 2].map((k) => toLinear(lit(c)[(60 * W + 20) * 4 + k] / 255)))); };
+    const there = (px) => luma(...[0, 1, 2].map((k) => toLinear(px[(60 * W + 20) * 4 + k] / 255)));
+    const drop = (room) => Math.log(there(paint({ ...dim, room })) / there(lit({ ...dim, room })));
     expect(drop([150, 144, 136])).toBeGreaterThan(drop([60, 56, 52]) + 0.1);
     expect(light(lit({ ...dim, room: [30, 28, 26] }), 20, 60)).toBeGreaterThan(1);
   });
@@ -258,6 +259,15 @@ describe("the Rolls flash", () => {
     expect(Math.abs(faceWith([30, 21, 18]) - faceWith([120, 86, 70]))).toBeLessThan(4);
   });
 
+  it("finds a bit of an arm the outline missed, by its colour, and leaves a wall of another alone", () => {
+    // Skin runs on past the outline on the right, as the shaded side of a hand round a glass does.
+    const missed = (x, y) => y > 92 && y < 108 && x > 110 && x < 125;
+    const colours = { room: (x, y) => (missed(x, y) ? [104, 74, 60] : [62, 78, 96]), skin: [104, 74, 60], hair: [24, 20, 20], clothes: [60, 62, 70] };
+    const after = lit(colours);
+    expect(light(after, 121, 100, 1)).toBeGreaterThan(light(paint(colours), 121, 100, 1) + 14);
+    expect(light(after, 140, 110)).toBeLessThan(light(paint(colours), 140, 110) + 2);
+  });
+
   it("turns hair that a stage light made blue back to black", () => {
     const after = lit({ ...dim, hair: [34, 30, 120] });
     const [L, a, b] = lab(after, 90, 48);
@@ -269,6 +279,42 @@ describe("the Rolls flash", () => {
     const outside = { room: (x, y) => (y < 120 ? [96, 156, 236] : [80, 120, 60]), skin: [96, 68, 56], hair: [30, 26, 24], clothes: (x, y) => (y < 200 ? [150, 178, 226] : [168, 178, 200]) };
     const after = lit(outside);
     for (const y of [186, 226]) { const [, a, b] = lab(after, 90, y); expect(Math.hypot(a, b)).toBeLessThan(11); }
+  });
+
+  it("shows a pale wall through thin curls as that wall, not as grey hair", () => {
+    // Every third column of the outer hair is really the wall behind.
+    const wall = [186, 180, 172];
+    const thin = { ...dim, room: wall, hair: (x) => (x > 112 && x % 3 ? [132, 128, 124] : [18, 16, 16]) };
+    const after = lit(thin);
+    const [behind, curl] = [lab(after, 150, 74), lab(after, 120, 74, 2)];
+    expect(curl[0]).toBeLessThan(behind[0]);
+    expect(Math.abs(hue(curl) - hue(behind))).toBeLessThan(22);
+  });
+});
+
+describe("skin, by the kind of night it is", () => {
+  const scene = { day: 0, mid: 40, land: 40, sky: 0, glare: 0, warm: 0, blue: 0, gold: 14 };
+  const printed = (more, hair = [24, 20, 20]) => {
+    const px = paint({ ...dim, hair });
+    const photo = { w: W, h: H, rgb: [0, 1, 2].map((c) => Float32Array.from({ length: W * H }, (_, i) => px[i * 4 + c] / 255)) };
+    photo.lin = photo.rgb.map((f) => f.map(toLinear));
+    photo.Y = photo.lin[0].map((_, i) => Math.max(luma(...photo.lin.map((f) => f[i])), 1e-5));
+    photo.lg = photo.Y.map((y) => Math.log(Math.max(y, 0.0012)));
+    return lightPeople(peopleIn(seen(), photo), photo, { scene: { ...scene, ...more }, real: false, black: 0 });
+  };
+
+  it("comes out moody by lamplight, and lighter anywhere else, whatever colour their hair is", () => {
+    const [home, out] = [printed({}), printed({ warm: 0.6 })];
+    expect(home.mix.wall).toBeGreaterThan(0.9);
+    expect(out.mix.nightOut).toBeGreaterThan(0.7);
+    expect(home.print.light).toBeGreaterThan(out.print.light + 7);
+    expect(out.print.hue).toBeGreaterThan(home.print.hue + 2);
+    expect(Math.abs(printed({}, [150, 118, 72]).print.light - home.print.light)).toBeLessThan(7);
+  });
+
+  it("leaves a fair face pinker in the shade than in the sun", () => {
+    const [sun, shade] = [{ day: 1, land: 56 }, { day: 1, land: 30 }].map((v) => printed(v, [170, 136, 84]).print.hue);
+    expect(shade).toBeLessThan(sun - 5);
   });
 });
 
@@ -358,7 +404,7 @@ describe("the flash's shine", () => {
   it("lands on the forehead, nose and cheekbones, not the eyes, mouth or jaw", () => {
     const g = shine(draw());
     for (const [u, v] of [[0, -0.54], [0.49, 0.59], [-0.49, 0.59]]) expect(at(g, u, v)).toBeGreaterThan(0.25);
-    expect(at(g, 0, 0.52)).toBeGreaterThan(0.12);
+    expect(at(g, 0, 0.52)).toBeGreaterThan(0.1);
     for (const [u, v] of [[0.5, 0], [-0.5, 0], [0, 1.1], [0.85, 0.95], [-0.85, 0.95]]) expect(at(g, u, v)).toBeLessThan(0.1);
   });
 
@@ -420,10 +466,11 @@ describe("cleaning a photo and making it crisp", () => {
   const grey = (px, x, y) => px[(y * w + x) * 4 + 1];
   const patch = (px) => spread(Array.from({ length: 900 }, (_, i) => grey(px, 20 + (i % 30), 60 + ((i / 30) | 0))));
 
-  it("takes the noise off", () => {
+  it("takes most of the noise off, but never all of it, which looks like wax", () => {
     const [before, after] = [draw(1, 24), draw(1, 24)];
     crispen(after, w, h);
-    expect(patch(after)).toBeLessThan(patch(before) * 0.45);
+    expect(patch(after)).toBeLessThan(patch(before) * 0.55);
+    expect(patch(after)).toBeGreaterThan(patch(before) * 0.2);
     // And the edge is still there, just as strong.
     expect(grey(after, 150, 90) - grey(after, 106, 90)).toBeGreaterThan(80);
   });

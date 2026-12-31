@@ -148,7 +148,7 @@ export function printColour(r, g, b, day = 0, people = true) {
 
 // How skin's colour goes with how light it is: richest in the middle, less in
 // shade, and next to none where the flash shines back off it.
-const RICH = curve([[0, 0.2], [20, 0.48], [32, 0.68], [40, 0.82], [48, 0.96], [55, 1.02], [61, 1], [67, 0.92], [73, 0.77], [79, 0.59], [85, 0.43], [91, 0.31], [100, 0.12]]);
+const RICH = curve([[0, 0.18], [20, 0.42], [32, 0.6], [40, 0.75], [48, 0.92], [55, 1.01], [61, 1], [67, 0.92], [73, 0.77], [79, 0.59], [85, 0.43], [91, 0.31], [100, 0.12]]);
 /** Where skin is put before `skinTable` prints it: somebody's usual skin comes to this, whatever the light. */
 export const USUAL = [60, 20, 25];
 const [USUAL_C, USUAL_H] = [Math.hypot(USUAL[1], USUAL[2]), hueOf(USUAL[1], USUAL[2])];

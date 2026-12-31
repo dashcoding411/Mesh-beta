@@ -140,6 +140,12 @@ export function near(src, weight, w, h, sigma, under = blur(weight, w, h, sigma)
   return out;
 }
 
+/** The same for several maps with one set of weights, which are only blurred once. */
+export function nearAll(maps, weight, w, h, sigma) {
+  const under = blur(weight, w, h, sigma);
+  return maps.map((f) => near(f, weight, w, h, sigma, under));
+}
+
 // The biggest (or with `sign` -1, smallest) value within a few pixels each way.
 function closest(src, w, h, r, sign) {
   const mid = new Float32Array(src.length);

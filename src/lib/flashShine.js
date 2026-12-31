@@ -160,7 +160,7 @@ function inflate(skin, w, h) {
 export function shineOn({ s, head: heads, m, faces }, { w, h, lg }, around, wide) {
   const n = w * h;
   const S = Math.max(w, h);
-  const [core, glow, cover, eyes, side] = [0, 1, 2, 3, 4].map(() => new Float32Array(n));
+  const [core, glow, cover, eyes, side, cheeks, mouth] = [0, 1, 2, 3, 4, 5, 6].map(() => new Float32Array(n));
   const hd = each(n, (i) => clamp(heads[i]) * m[i]);
   const skins = each(n, (i) => s[i] + 0.002);
   // Bare, even skin: not brows, a beard, the shade of a curl, or the frame of somebody's glasses.
@@ -222,6 +222,8 @@ export function shineOn({ s, head: heads, m, faces }, { w, h, lg }, around, wide
       glow[i] = faceShine(p, q, shines, 2.4);
       eyes[i] = Math.exp(-(((Math.abs(u) - 0.5) / 0.27) ** 2) - (v / 0.15) ** 2);
       side[i] = ease(0.55, 1.15, Math.abs(u - 0.9 * turn));
+      mouth[i] = ease(0.75, 0.5, Math.abs(u - 0.5 * turn)) * ease(0.84, 0.95, v) * ease(1.5, 1.3, v);
+      cheeks[i] = Math.exp(-(((Math.abs(u - 0.24 * turn) - 0.56) / 0.34) ** 2) - ((v - 0.68) / 0.27) ** 2) + 0.5 * Math.exp(-(((u - nose.u) / 0.2) ** 2) - ((v - nose.v + 0.05) / 0.2) ** 2);
     }
   }
 
@@ -239,14 +241,14 @@ export function shineOn({ s, head: heads, m, faces }, { w, h, lg }, around, wide
     if (s[i] < 0.05) return 0;
     const stands = close[i] - broad[i];
     const neck = ease(0.06, 0.3, byHead[i]) * (1 - ease(0.2, 0.6, heads[i])); // in the shade of a chin
-    const face = 0.58 * core[i] * clamp(0.85 + 1.5 * stands, 0.45, 1.15) + 0.17 * glow[i];
+    const face = 0.52 * core[i] * clamp(0.85 + 1.5 * stands, 0.45, 1.15) + 0.14 * glow[i];
     const [x, y] = [i % w, (i / w) | 0];
     const uneven = clamp(0.8 + 0.7 * dots(x / lumps + 7, y / lumps + 3), 0.15, 1.4);
     const body = 0.95 * (1 - 0.7 * neck) * mirrored(facing[i]) * ease(S * 0.006, S * 0.016, thick[i]) * (0.25 + 0.75 * ease(-0.08, 0.12, stands)) * uneven;
     return bare[i] * (face * cover[i] + body * (1 - cover[i]));
   });
   const round = each(n, (i) => (s[i] < 0.02 ? 0 : -0.1 * side[i] * cover[i] + 0.35 * clamp((facing[i] - 0.8) * 2, -0.9, 0.1) * (1 - cover[i]) * ease(0.3, 0.8, s[i])));
-  return { gloss, round, eyes: each(n, (i) => eyes[i] * cover[i]) };
+  return { gloss, round, eyes: each(n, (i) => eyes[i] * cover[i]), cheeks: each(n, (i) => cheeks[i] * cover[i]), mouth: each(n, (i) => mouth[i] * cover[i]) };
 }
 
 /**

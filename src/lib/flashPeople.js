@@ -15,11 +15,14 @@
 
 import { findFaces } from "./faces";
 import { DEG, fromLab, hueOf, lightness, luma, luminance, toLab, USUAL } from "./filmColour";
-import { blur, clamp, each, ease, enlarge, highest, lowest, near, pick, rank, shrink } from "./filters";
+import { blur, clamp, each, ease, enlarge, highest, lowest, near, nearAll, pick, rank, shrink } from "./filters";
 import { shineOn } from "./flashShine";
 import { trace } from "./outline";
+import { mixFor, pinkIn } from "./scene";
 
 const USUAL_LIGHT = fromLab(...USUAL);
+const FLUSH = [0.03, -0.07, -0.02]; // what a flushed cheek does to its red, green and blue, in logs
+const TOOTH = [0.05, 0, -0.14]; // and a tooth's own, by a flash
 
 /**
  * How much more light skin needs: a multiplier. `skin` is how bright it is now,
@@ -69,6 +72,7 @@ export function peopleIn(who, { rgb, lin, Y, w, h }) {
   const m = each(n, (i) => clamp(hair[i] + skin[i] + rest[i]));
   if (m.reduce((a, b) => a + b, 0) < n * 0.0015) return null;
   settle(m, [hair, skin, rest], lin, w, h);
+  addMissedSkin({ m, hair, skin, rest }, { lin, Y, w, h });
   // Hair fades out in wisps, but a sleeve or an arm ends in a line.
   for (let i = 0; i < n; i++) {
     if (m[i] < 0.004 || m[i] > 0.996) continue;
@@ -158,6 +162,38 @@ function shadeOnCloth(cloth, { lin, Y, lg, w, h }, wide) {
   });
 }
 
+// The shaded side of a hand round a glass, a fingertip or the edge of an arm can
+// be missed. It's skin if it's right beside skin, and a colour that's common on
+// theirs and rare behind them. Not by much, or a tan wall would be skin too.
+const [BINS, SPAN] = [20, [[-1, 3], [-1.8, 3.2], [-5.5, 5.5]]];
+function addMissedSkin({ m, hair, skin, rest }, { lin, Y, w, h }) {
+  const n = w * h;
+  const S = Math.max(w, h);
+  const bin = (v, [from, wide]) => clamp(Math.floor(((v - from) / wide) * BINS), 0, BINS - 1);
+  const key = each(n, (i) => {
+    const [r, g, b, y] = [lin[0][i], lin[1][i], lin[2][i], Y[i]].map((v) => Math.log(v + 0.004));
+    return (bin(r - g, SPAN[0]) * BINS + bin(b - g, SPAN[1])) * BINS + bin(y, SPAN[2]);
+  });
+  const common = (weight) => {
+    let counts = new Float32Array(BINS ** 3);
+    let all = 1;
+    for (let i = 0; i < n; i++) { const v = weight(i); counts[key[i]] += v; all += v; }
+    for (const step of [BINS ** 2, BINS, 1, BINS ** 2, BINS, 1]) counts = counts.map((v, q) => { const at = Math.floor(q / step) % BINS; return 0.5 * v + 0.25 * (at ? counts[q - step] : v) + 0.25 * (at < BINS - 1 ? counts[q + step] : v); });
+    return counts.map((v) => v / all + 2e-6);
+  };
+  const besideSkin = blur(each(n, (i) => (skin[i] * m[i] > 0.8 ? 1 : 0)), w, h, S * 0.02);
+  const besideThem = blur(each(n, (i) => (m[i] > 0.5 ? 1 : 0)), w, h, S * 0.08);
+  const [onSkin, behind] = [common((i) => (skin[i] * m[i] > 0.9 ? 0.15 + besideSkin[i] : 0)), common((i) => (m[i] < 0.02 ? 0.05 + besideThem[i] : 0))];
+  const odds = blur(each(n, (i) => Math.log(onSkin[key[i]] / behind[key[i]])), w, h, S * 0.002);
+  for (let i = 0; i < n; i++) {
+    if (m[i] > 0.6 || besideSkin[i] < 0.04) continue;
+    const add = ease(1.2, 2.6, odds[i]) * ease(0.04, 0.16, besideSkin[i]) * (1 - m[i]);
+    for (const map of [hair, rest]) map[i] *= 1 - add;
+    skin[i] += add * (1 - skin[i]);
+    m[i] += add;
+  }
+}
+
 // The light on their skin without their features: small dark things (eyes, brows,
 // a mouth) are filled in and small bright ones levelled, but the edge between
 // sun and shade stays where it is. `gap` is how far apart eyes are.
@@ -181,7 +217,7 @@ const spreadOf = (values) => (values.length < 40 ? 0 : (rank(values, 0.9) - rank
  * The light for each pixel, or null if there's no skin to go by. In logs, so
  * adding is brightening. For skin: `lift` is how much more it gets and `tint` the
  * change to its red, green and blue, after which it's printed as `print` says
- * (`skinTable` in lib/filmColour.js); `plain` is the light on it without their
+ * for faces and `body` for the rest (`skinTable` in lib/filmColour.js); `plain` is the light on it without their
  * features, `about` right round each spot, `crisp` how much more (or less) its
  * detail stands out, and `onFace` where it's a face, but not eyes. `gloss` is the
  * flash's own shine. For everything else on them: `others`, `warm`, `strands`, the
@@ -189,14 +225,15 @@ const spreadOf = (values) => (values.length < 40 ? 0 : (rank(values, 0.9) - rank
  * `drab` how much is hair some light has made blue.
  *
  * For the whole photo: `was` is how light faces were, `push` how much more light
- * they get, `haze` a veil over people with the light behind them, which a flash
- * would drown out, `faces` lib/faces.js's, and `fill`, `brown` and `tan` how far
- * the flash fills dark features, how black brows and beards are, and how much
- * richer than faces arms come out, which all go by how fair people's hair is.
- * `black` is the photo's own.
+ * they get, `level` how far patches of sun on them are evened out, `haze` a veil over people with the light behind them, which a flash
+ * would drown out, `faces` lib/faces.js's, `mix` lib/scene.js's, and `fill` and
+ * `brown` how far the flash fills dark features, and how black brows and beards
+ * are, which go by how fair people's hair is. `scene` is what `lookBehind` saw,
+ * and `black` the photo's own.
  */
-export function lightPeople({ m, s, hair, skin, rest, head, gold }, photo, { day, real, black }) {
+export function lightPeople({ m, s, hair, skin, rest, head, gold }, photo, { scene, real, black }) {
   const { w, h, lin, lg } = photo;
+  const { day } = scene;
   const n = w * h;
   const S = Math.max(w, h);
 
@@ -221,18 +258,22 @@ export function lightPeople({ m, s, hair, skin, rest, head, gold }, photo, { day
   const locks = pick(lg, (i) => hair[i] * m[i] > 0.6);
   const bySkin = each(n, (i) => s[i] + 0.002 * m[i]);
   const hairs = each(n, (i) => hair[i] * m[i] + 5e-4);
-  const [hairLight, hairGold] = [lg, gold].map((f) => near(f, hairs, w, h, S * 0.02));
-  const [skinLight, skinGold] = [lg, gold].map((f) => near(f, bySkin, w, h, S * 0.05));
+  const [hairLight, hairGold] = nearAll([lg, gold], hairs, w, h, S * 0.02);
+  const [skinLight, skinGold] = nearAll([lg, gold], bySkin, w, h, S * 0.05);
   const fairHere = each(n, (i) => ease(-2, -0.7, hairLight[i] - skinLight[i]) * ease(0.3, 0.7, hairGold[i] / Math.max(skinGold[i], 0.3))); // black curls in the sun are light, but not golden
   const blonde = locks.length > 60 ? pick(fairHere, (i) => hair[i] * m[i] > 0.6).reduce((a, b) => a + b, 0) / locks.length : 0.4;
   const deep = (1 - blonde) * (0.55 + 0.45 * ease(1.35, 1.9, rank(pick(gold, (i) => s[i] > 0.6), 0.5)));
-  const light = lightness(Math.exp(middle) * clamp(lightFor(Math.exp(middle), whites, 65 - 2 * day - 14.5 * deep), 0.5, 9));
-  // Skin that's colourful in the photo comes out more so, and pale skin less: the same for everybody looks like fake tan.
+  const mix = mixFor(scene, was);
+  const light = lightness(Math.exp(middle) * clamp(lightFor(Math.exp(middle), whites, 65 - 2 * day - 4.5 * deep - 12 * mix.nightOut + 4 * mix.intoSun), 0.5, 9)); // a night out stays moody, and a flash against the sun goes all in
+  // Skin that's colourful in the photo comes out a little more so, and pale skin less: the same for everybody looks like fake tan.
   // (Unless it's the light that took its colour, like open shade under a blue sky, which leaves it pinker than skin is.)
   const [, red, gold1] = toLab(...usual.map((v) => clamp(Math.exp(v) * 0.2)));
   const theirs = Math.hypot(red, gold1);
   const colourful = theirs + Math.max(0, 28 - theirs) * (gold1 > 0 ? ease(8, 26, 51 - hueOf(red, gold1)) : 1);
-  const print = { light, rich: clamp(24 + 0.6 * colourful, 33, 42) + 1.5 * deep, hue: 52.5 - 7.5 * blonde };
+  const pink = (0.2 + 0.8 * blonde) * pinkIn(mix);
+  const print = { light, rich: clamp(32.5 + 0.2 * colourful, 36, 40) + 1.5 * deep + 3 * mix.nightOut, hue: 49.5 + 3 * mix.nightOut - 11 * pink };
+  // Arms and shoulders come out the same gold every time, whatever their face does.
+  const body = { light, rich: 44 - 3 * deep, hue: 49.5 + 3 * mix.nightOut };
 
   // The light on them, evened out: along its own edges, and only as far as the look does.
   const plain = plainLight(lg, s, w, h, gap);
@@ -242,7 +283,7 @@ export function lightPeople({ m, s, hair, skin, rest, head, gold }, photo, { day
   const crisper = [0.35, 0.31].map((want, k) => (detail[k] ? clamp((want / detail[k]) ** 0.7, 0.72, 1.45) : 1) - 1).map((v) => (real ? 0.4 * v : v));
   const skins = s.map((v) => v + 1e-3);
   const about = near(lg, skins, w, h, gap * 0.28);
-  const { gloss, round, eyes } = shineOn({ s, head, m, faces }, photo, near(lg, skins, w, h, gap * 0.45), wide);
+  const { gloss, round, eyes, cheeks, mouth } = shineOn({ s, head, m, faces }, photo, near(lg, skins, w, h, gap * 0.45), wide);
   const lift = each(n, (i) => {
     const x = plain[i] - middle;
     const kept = keep[1] + (keep[0] - keep[1]) * onFace[i];
@@ -255,13 +296,20 @@ export function lightPeople({ m, s, hair, skin, rest, head, gold }, photo, { day
   // the other colour half a face each, which a flash would drown out, so most of
   // that goes. What's smaller stays: a flushed cheek, lips, freckles.
   const at = USUAL_LIGHT.map((v, c) => Math.log(v) - usual[c] - middle);
-  const tint = colour.map((f, c) => {
-    const [here, wider] = [0.045, 0.4].map((k) => near(f, skins, w, h, Math.max(0.7, gap * k)));
-    return each(n, (i) => { const off = wider[i] - usual[c]; return at[c] - off + 0.09 * Math.tanh(off / 0.25) - (here[i] - wider[i]) + 0.25 * Math.tanh((here[i] - wider[i]) / 0.25); });
+  const [close, small, broad] = [Math.max(0.6, gap * 0.02), Math.max(0.7, gap * 0.045), gap * 0.4].map((far) => nearAll(colour, skins, w, h, far));
+  // (Teeth and the whites of eyes are white, not skin. They're far whiter than skin that shines.)
+  const white = each(n, (i) => { const at = Math.max(eyes[i], mouth[i]); return at < 0.05 ? 0 : at * ease(0.36, 0.68, close[2][i] - broad[2][i] - close[0][i] + broad[0][i]) * ease(-0.1, 0.2, lg[i] - about[i]); });
+  const tint = colour.map((_, c) => {
+    const [here, wider] = [small[c], broad[c]];
+    return each(n, (i) => {
+      const off = wider[i] - usual[c];
+      const asSkin = at[c] - off + 0.09 * Math.tanh(off / 0.25) - (here[i] - wider[i]) + 0.25 * Math.tanh((here[i] - wider[i]) / 0.25) + pink * FLUSH[c] * cheeks[i];
+      return white[i] > 0.01 ? asSkin + (Math.log(luma(...USUAL_LIGHT)) + TOOTH[c] - close[c][i] - middle - asSkin) * white[i] : asSkin;
+    });
   });
 
   // Hair and clothes. Dark hair gives back little, fair hair a lot, and hair the sun's on already hardly needs it.
-  const gain = Math.log(clamp(lightFor(Math.exp(middle), whites, (real ? 67 : 66 - 6 * day) - 14 * deep), 0.7, 5.6 - 2.2 * ease(20, 34, was)));
+  const gain = Math.log(clamp(lightFor(Math.exp(middle), whites, (real ? 67 : 66 - 6 * day) - 5 * deep - 10 * mix.nightOut), 0.7, 5.6 - 2.2 * ease(20, 34, was)));
   const heads = each(n, (i) => head[i] * m[i]);
   const onHead = blur(heads, w, h, wide * 0.6);
   const strands = near(lg, hairs, w, h, Math.max(1.2, gap * 0.35));
@@ -269,11 +317,12 @@ export function lightPeople({ m, s, hair, skin, rest, head, gold }, photo, { day
   const cloth = each(n, (i) => rest[i] * m[i]);
   const clothes = cloth.map((v) => v + 5e-4);
   const [clothLight, clothNear] = [0.012, 0.004].map((k) => near(lg, clothes, w, h, S * k));
-  const onClothes = lin.map((f) => near(each(n, (i) => f[i] / photo.Y[i]), clothes, w, h, S * 0.006)); // their own colour
-  const onHair = lin.map((f) => near(each(n, (i) => f[i] / photo.Y[i]), hairs, w, h, S * 0.004));
+  const own = lin.map((f) => each(n, (i) => f[i] / photo.Y[i])); // colour, however light or dark
+  const [onClothes, onHair] = [nearAll(own, clothes, w, h, S * 0.006), nearAll(own, hairs, w, h, S * 0.004)];
   const part = clamp(1 - 0.5 * Math.exp(-0.9 * gain), 0.4, 0.8); // how much of the light on them is now the flash's
   const evenly = (x) => Math.log((1 - part) * Math.exp(x) + part) - x; // what it adds to cloth `x` darker than it should be
   const folds = real ? null : shadeOnCloth(cloth, photo, wide);
+  const large = blur(cloth, w, h, S * 0.035);
   // White, or as good as, for the light it's in: lamps turn it yellow and evenings
   // blue. By day, the lighter it is beside skin, the surer it's white in the shade of a blue sky and not pale blue.
   const whitish = each(n, (i) => {
@@ -290,13 +339,15 @@ export function lightPeople({ m, s, hair, skin, rest, head, gold }, photo, { day
     const lit = clamp(lg[i] - middle + 0.5, 0, 1.2) * (1 - fairHere[i]);
     const forHair = (gain > 0 ? gain * (0.35 + 0.3 * fairHere[i]) : gain) * (1 - 0.8 * lit) + 0.3 * fairHere[i] * clamp(usualHair - broadly[i], -1.5, 1.5);
     // Black clothes are ones much darker than skin, or nearly black with no colour to them, however dim the skin is.
-    const plainly = 1 - ease(0.35, 0.8, Math.max(onClothes[0][i], onClothes[1][i], onClothes[2][i]) - Math.min(onClothes[0][i], onClothes[1][i], onClothes[2][i]));
+    const plainly = 1 - ease(0.5, 1, Math.max(onClothes[0][i], onClothes[1][i], onClothes[2][i]) - Math.min(onClothes[0][i], onClothes[1][i], onClothes[2][i]));
     const dark = Math.max(1 - ease(-2.1, -1, clothLight[i] - middle), plainly * (1 - ease(-4.2, -2.7, clothLight[i])));
-    let onCloth = gain * (0.9 - 0.65 * dark) + 0.85 * evenly(folds[i]) * (1 - dark) * (1 - ease(0.1, 0.5, onHead[i]));
+    let onCloth = gain * (0.9 - 0.65 * dark) + 0.85 * evenly(folds[i]) * (1 - ease(1, 1.6, -folds[i])) * (1 - dark) * (1 - ease(0.1, 0.5, onHead[i]));
     if (gain > 0) {
-      // A coloured sleeve as light as skin has a lamp on it already, so it hardly needs more. And no colour glows.
-      onCloth -= (1 - pale[i]) * (1 - dark) * Math.min(0.75 * onCloth, 0.55 * Math.max(0, clothLight[i] - middle + 0.7));
-      const most = Math.max(clothNear[i], Math.log(0.28 + 0.62 * pale[i]));
+      // Indoors, a coloured sleeve as light as skin has a lamp on it already, so it hardly needs more. And no colour glows.
+      onCloth -= (1 - 0.75 * day) * (1 - pale[i]) * (1 - dark) * Math.min(0.75 * onCloth, 0.55 * Math.max(0, clothLight[i] - middle + 0.7));
+      // Nor does a glass in their hand, with the lights behind showing through it.
+      onCloth *= 1 - (1 - day) * ease(0.3, 1, clothNear[i] - middle) * ease(0.6, 0.35, large[i]);
+      const most = Math.max(clothNear[i] - 0.6 * mix.nightOut, Math.log(0.28 - 0.14 * mix.nightOut + 0.62 * pale[i]));
       onCloth -= 0.75 * Math.max(0, clothNear[i] + onCloth - most);
     }
     return (forHair * hair[i] + onCloth * rest[i] + gain * skin[i]) / (skin[i] + hair[i] + rest[i] + 1e-4);
@@ -331,10 +382,24 @@ export function lightPeople({ m, s, hair, skin, rest, head, gold }, photo, { day
     if (white > 0.01) onClothes.forEach((f, j) => { warm[j][i] += (-Math.log(Math.max(f[i], 0.05)) - warm[j][i]) * white; });
   }
 
+  // A grey streak in brown or fair hair is the sky on it: it goes the colour of the rest. (Grey hair hasn't any to go by.)
+  if (locks.length > 60 && !real) {
+    const seen = onHair.map((f, j) => each(n, (i) => Math.max(f[i], 0.05) * Math.exp(warm[j][i])));
+    const goldenness = each(n, (i) => (seen[0][i] - seen[2][i]) / Math.max(luma(seen[0][i], seen[1][i], seen[2][i]), 0.05));
+    const golden = each(n, (i) => hairs[i] * ease(0.3, 0.6, goldenness[i]));
+    const [goldenNear, hairsNear] = [golden, hairs].map((f) => blur(f, w, h, gap * 1.6));
+    const rest1 = nearAll(seen, golden.map((v) => v + 1e-6), w, h, gap * 1.6);
+    for (let i = 0; i < n; i++) {
+      const locksHere = hair[i] / (skin[i] + hair[i] + rest[i] + 1e-3);
+      const grey = 0.9 * locksHere * ease(0.12, 0.35, goldenNear[i] / hairsNear[i]) * (1 - ease(0.15, 0.45, goldenness[i]));
+      if (grey > 0.01) for (let j = 0; j < 3; j++) warm[j][i] += grey * Math.log(Math.max(rest1[j][i], 0.05) / seen[j][i]);
+    }
+  }
+
   const fine = blur(lg, w, h, S * 0.0022);
   const darkest = Math.exp(rank(pick(fine, (i) => m[i] > 0.9), 0.03));
   const haze = real ? 0 : clamp(darkest * 0.85 - black, 0, 0.012) * ease(Math.log(1.4), Math.log(2.8), gain);
   const fair = each(n, (i) => fairHere[i] * clamp(hair[i] / (skin[i] + hair[i] + rest[i] + 1e-3)));
   const push = Math.log(luminance(light)) - middle;
-  return { print, push, fill: 0.1 + 0.22 * blonde, brown: 1 - 0.85 * blonde, tan: 0.3 + 0.7 * blonde, was, lift, tint, plain, about, crisp, onFace: each(n, (i) => onFace[i] * (1 - 0.9 * eyes[i])), others, warm, drab, strands, fair, gloss: real ? new Float32Array(n) : gloss, haze, faces };
+  return { print, body, mix, push, level: real ? 0 : 0.5, fill: 0.1 + 0.22 * blonde, brown: 1 - 0.85 * blonde, was, lift, tint, plain, about, crisp, onFace: each(n, (i) => onFace[i] * (1 - 0.9 * eyes[i])), others, warm, drab, strands, fair, gloss: real ? new Float32Array(n) : gloss, haze, faces };
 }

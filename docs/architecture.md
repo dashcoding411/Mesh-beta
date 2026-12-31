@@ -552,12 +552,13 @@ few numbers. So the two are done separately and meet at the outline.
 - `lib/outline.js` puts the looks together and settles them on the photo's own
   edges. `peopleIn` in `lib/flashPeople.js` then puts right what the model often
   gets wrong, by colour: jeans taken for skin, a flower for hair, a lock of fair
-  hair for the dress it lies on, grass between things they hold.
+  hair for the dress it lies on, grass between things they hold. `addMissedSkin`
+  finds what it leaves out, like the shaded side of a hand round a glass.
 - `lib/detail.js` cleans and sharpens the photo first, as light brings up noise:
   layer by layer, whatever's no stronger than the noise in its flattest parts
-  goes, then what's left is brought up to what a sharp photo has, people more
-  than what's behind them, with no halos. The more light people are to get, the
-  harder they're cleaned.
+  mostly goes (a little stays, or skin looks like wax), then what's left is brought
+  up to what a sharp photo has, people more than what's behind them, with no halos.
+  The more light people are to get, the harder they're cleaned.
 - `lib/scene.js` prints the room. `lookBehind` measures what's behind people (how
   much daylight, sky, glare and lamplight, how light, how yellow), `mixFor` says
   how much the photo is like each kind of scene, and `roomTable` mixes their
@@ -568,11 +569,13 @@ few numbers. So the two are done separately and meet at the outline.
 - `lib/flashPeople.js` works out the light on people: how much each part of them
   gets, so every pore, hair and fold is the camera's own. It's set by their faces
   (not their arms, which may be in the dark), judged against the brightest thing
-  they're wearing, so dark skin stays dark. It fills one-sided shade, keeps as much
-  of a face's own light and shade as the look does, and is white in place of
-  whatever colour the room threw on them: a white shirt under yellow lamps comes
-  out white, and hair a stage light made blue comes out black. Black hair and
-  clothes give little back.
+  they're wearing, so dark skin stays dark. How light and what hue skin comes out
+  goes by the scene, not by the colour of somebody's hair: moody on a night out,
+  pinker for a fair face in the shade, and the same gold for arms everywhere. It
+  fills one-sided shade, keeps as much of a face's own light and shade as the look
+  does, and is white in place of whatever colour the room threw on them: a white
+  shirt under yellow lamps comes out white, hair a stage light made blue comes out
+  black, and teeth aren't printed as skin. Black hair and clothes give little back.
 - `lib/flashShine.js` is the flash mirrored in their skin and eyes. Where a face
   shines (`shinesOf`), and how big, was measured in the look: forehead, the cheekbone
   nearer us, the bridge and tip of the nose, the chin. `lib/faces.js` finds the
@@ -589,13 +592,16 @@ few numbers. So the two are done separately and meet at the outline.
   with the flash off. Each is worked out once as a table and looked up per pixel.
 - `lib/flash.js` puts them together and does every pixel. Right at the outline a
   pixel's part them and part wall, so it's split into the two colours first, or
-  there'd be a line. On a plain wall right behind them it adds the hard shadow a
-  flash throws to one side (`shadowOf`), and none outdoors. `lib/filters.js` has
-  the blurs and edge-following filters they share.
+  there'd be a line. If the wall's plain, the pixel's own colour says how much of
+  it is which (`between`), and dark curls it shows through are printed as part hair
+  and part wall, not as grey hair. On a plain wall right behind them it adds the
+  hard shadow a flash throws to one side (`shadowOf`), and none outdoors.
+  `lib/filters.js` has the blurs and edge-following filters they share.
 
 Things that were tried and looked bad: one recipe for skin and room together
 (everybody comes out one flat orange), white paint for shine (it looks like
-makeup), judging light by all the skin on show (arms in the dark make a face
+makeup), setting everyone with dark hair by one moody photo (their skin goes
+olive), judging light by all the skin on show (arms in the dark make a face
 bleached), deciding each pixel at the outline by its colour (hair turns to a
 smudge), and lifting blacks at night. Change the numbers with photos of people
 beside you, dark and pale skin both, and groups: faces are small there, and eyes
