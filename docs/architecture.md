@@ -180,6 +180,26 @@ Composite indexes are declared in `firestore.indexes.json`.
   works before the app has loaded. Components drawn at build time (`Welcome`,
   `ui/LogoMark`, and what they import) must load without a browser; the build
   fails with the reason if one stops doing so.
+- **The intro** (`features/onboarding`) is what the welcome page opens with: a
+  phone that turns once round a diagonal axle for each part of Mesh as you
+  scroll, with how that part works beside it. `story.js` is what it says, in
+  order: the words, the colours, how the phone stands and which picture is on
+  it. `Intro.jsx` puts the words in the page, all of them from the start.
+  `stage.js` runs it: from how far the page has scrolled it works out where the
+  phone is in its turn, fades the words and colours the header, straight on
+  the elements so scrolling never waits for a render. `phone.js` is the phone,
+  a 3D model of about 6,000 triangles built and lit in WebGL with no library.
+  The page is a stack of stops one screen tall; a swipe lands on the next one
+  (CSS scroll snapping), and with a mouse a scroll that stops part way
+  finishes the turn. It draws nothing once it's been still for a while. Until
+  the 3D phone is ready there's a still picture of it in the same place, which
+  is also what the HTML arrives with; where there's no WebGL the same turn is
+  done with two flat sides, and with reduced motion the stops cross-fade
+  without turning. The screens are pictures, drawn from the app's own
+  components by `design/intro` (`node design/intro/shoot.mjs` remakes them all
+  and the still): change them when the app's look or wording changes. The
+  cookie banner waits until the visitor moves on, because it would cover half
+  the page and nothing optional loads before they choose anyway.
 - **Crashes** (`app/ErrorBoundary.jsx`). An error while a page is
   being drawn shows "Something went wrong" in that page's area, and the menus
   keep working; moving to another page clears it. One around the whole app

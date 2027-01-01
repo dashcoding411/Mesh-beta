@@ -64,6 +64,8 @@ export function autoplayAllowed(p = prefs) {
   return p.autoplay === "on" && !motionReduced(p);
 }
 
+let tint = null;
+
 function apply() {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
@@ -76,7 +78,13 @@ function apply() {
   if (prefs.motion === "reduce") root.dataset.motion = "reduce";
   else delete root.dataset.motion;
   const bar = document.querySelector('meta[name="theme-color"]');
-  if (bar) bar.setAttribute("content", resolvedTheme() === "light" ? "#f7f7f8" : "#09090b");
+  if (bar) bar.setAttribute("content", tint || (resolvedTheme() === "light" ? "#f7f7f8" : "#09090b"));
+}
+
+/** Colours the browser's bar, and the iPhone app's status bar, to match the page (the intro does); null puts the theme's colour back. */
+export function tintBar(colour) {
+  tint = colour;
+  apply();
 }
 
 function emit() {

@@ -27,6 +27,12 @@ export function nativeSignIn(provider) {
 export const WEBSITE = "https://joinmesh.social";
 export const siteOrigin = () => (isNativeApp || typeof window === "undefined" ? WEBSITE : window.location.origin);
 
+/** Whether black words read better than white ones on a colour (#rrggbb). */
+export function isLight(colour) {
+  const [r, g, b] = [1, 3, 5].map((i) => (parseInt(colour.slice(i, i + 2), 16) / 255) ** 2.2);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.25;
+}
+
 /**
  * The status bar sits above Mesh (capacitor.config.json), as Safari's and
  * M.A.T.H's do, on the page's colour (the theme-color tag, which
@@ -40,7 +46,7 @@ export async function startNative() {
   ]);
   const bar = document.querySelector('meta[name="theme-color"]');
   const sync = () => {
-    const light = document.documentElement.dataset.theme === "light";
+    const light = isLight(bar?.content || (document.documentElement.dataset.theme === "light" ? "#f7f7f8" : "#09090b"));
     // Style.Dark means light text, for dark backgrounds.
     StatusBar.setStyle({ style: light ? Style.Light : Style.Dark }).catch(() => {});
     StatusBar.setBackgroundColor({ color: bar?.content || (light ? "#f7f7f8" : "#09090b") }).catch(() => {});

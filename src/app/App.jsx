@@ -443,7 +443,10 @@ export default function App() {
     return (
       <Suspense fallback={<Splash />}>
         <Welcome signedIn={signedIn} onBrowse={browse} />
-        <StorageNotice onReadMore={() => navigate("/legal/cookies")} />
+        {/* Held back while the intro is up, where it would cover half of it:
+            nothing optional loads until someone has chosen, and it asks on
+            the next page they open. */}
+        <StorageNotice ask={false} onReadMore={() => navigate("/legal/cookies")} />
       </Suspense>
     );
   };

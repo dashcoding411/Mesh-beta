@@ -3,7 +3,7 @@
 // URL, content) and writes sitemap.xml. The app replaces the content once it loads. The home
 // page's HTML is also what every other app route starts from.
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createElement as h, Fragment } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -83,8 +83,16 @@ async function drawPages() {
       h("div", { "data-boot": "splash" }, h(Splash)),
       h("div", { "data-boot": "welcome" }, h(Welcome, { signedIn: false })),
     ));
+    // Pictures: here they have the address they'd have in development, so each
+    // is pointed at the file the build made of it.
+    const built = await readdir(new URL("assets/", dist));
+    const pictures = (markup) => markup.replace(/\/src\/[\w/-]+\/([\w-]+)\.(webp|png|jpg|svg)/g, (address, name, kind) => {
+      const file = built.find((f) => f.startsWith(`${name}-`) && f.endsWith(`.${kind}`));
+      if (!file) throw new Error(`prerender: ${address} isn't in the build`);
+      return `/assets/${file}`;
+    });
     return {
-      welcome: `<noscript><p class="bg-surface-2 px-4 py-3 text-center text-callout">Mesh needs JavaScript switched on to sign in and use it.</p></noscript>\n      ${html}`,
+      welcome: `<noscript><p class="bg-surface-2 px-4 py-3 text-center text-callout">Mesh needs JavaScript switched on to sign in and use it.</p></noscript>\n      ${pictures(html)}`,
       how: `<main class="min-h-dvh bg-canvas text-fg">
         <p class="mx-auto max-w-2xl px-4 pt-6 md:px-6"><a href="/" class="font-display text-title-3 font-extrabold">Mesh</a></p>
         ${renderToStaticMarkup(h(HowMeshWorksBody, { standalone: true }))}
