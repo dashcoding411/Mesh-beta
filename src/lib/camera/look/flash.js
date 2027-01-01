@@ -157,7 +157,7 @@ export function develop(px, W, H, who = null, { flash = true } = {}) {
   const shadow = flash === true ? shadowOf(m, photo, (lit.mix.wall + lit.mix.room) * (1 - ease(0.35, 0.6, scene.day))) : null;
   const room = roomTable(scene, lit.was);
   const fall = real ? null : fallOff(m, photo, room, scene, lit.mix, lit.to);
-  const [onSkin, onHair, onCloth] = [personTable(lit.rich, null, lit.deep), [personTable(lit.rich, "black"), personTable(lit.rich, "golden")], printTable(Math.round(scene.day * 4) / 4, false)];
+  const [onSkin, onHair, onCloth] = [personTable(lit.rich, null, lit.deep), ["black", "golden"].map((kind) => personTable(lit.rich, kind, 0, lit.blueLit)), printTable(Math.round(scene.day * 4) / 4, false)];
 
   // What a spot on somebody comes out as, into `out`: `v` is what each of `maps`, below, says there.
   const a = new Float32Array(3);

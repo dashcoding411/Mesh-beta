@@ -246,8 +246,9 @@ const HAIR = {
  * What the colours of somebody's skin and hair become, once the light's right: red, green and blue as stored.
  * `red` and `yellow` are each how much their skin is now and is to be, as logs next to how bright it is, and `deep`
  * how brown it is, 0 to 1. `hair` is "black" or "golden" (blonde and brown), and goes as far as skin does.
+ * `blueLit` is how plainly blue the light on them was, 0 to 1: then hair that's still blue isn't some other thing.
  */
-export function personColour(r, g, b, [red, yellow], hair = null, deep = 0) {
+export function personColour(r, g, b, [red, yellow], hair = null, deep = 0, blueLit = 0) {
   const lin = [r, g, b].map(over);
   const y = Math.max(luma(...lin), 1e-6);
   const p = Math.log(Math.max(lin[0] / y, 0.02));
@@ -279,7 +280,7 @@ export function personColour(r, g, b, [red, yellow], hair = null, deep = 0) {
     const [, a0, b0] = toLab(R0, Math.max(0, (to - 0.2126 * R0 - 0.0722 * B0) / 0.7152), B0);
     if (hair === "golden") [a1, b2] = [a1 + 0.85 * Math.max(0, a0 - a1), b2 + 0.75 * Math.max(0, b0 - b2)];
     // (Where black hair's light, that's a glint, or the wall showing through it.)
-    const k = (hair === "golden" ? 0.88 : 0.7 - 0.6 * ease(18, 45, L)) * (1 - ease(20, 42, Math.hypot(a - a1, b1 - b2))) * (1 - ease(9, 16, -b0)); // (nor is a dark blue lens pushed up into it brown)
+    const k = (hair === "golden" ? 0.88 : 0.7 - 0.6 * ease(18, 45, L)) * (1 - ease(20, 42, Math.hypot(a - a1, b1 - b2))) * (1 - ease(9, 16, -b0) * (1 - blueLit)); // (nor is a dark blue lens pushed up into it brown)
     [R, G, B] = fromLab(L, a + (a1 - a) * k, b1 + (b2 - b1) * k);
   }
   // Too bright for a screen, or too colourful: it loses colour, not its light.
@@ -292,4 +293,4 @@ export function personColour(r, g, b, [red, yellow], hair = null, deep = 0) {
 }
 const stored1 = (y) => (y <= 0.0031308 ? y * 12.92 : 1.055 * y ** (1 / 2.4) - 0.055); // `toSrgb`, going past 1
 /** `personColour` as a table, for one photo's people. */
-export const personTable = (rich, hair, deep) => tableOf((r, g, b) => personColour(r, g, b, rich, hair, deep));
+export const personTable = (rich, hair, deep, blueLit) => tableOf((r, g, b) => personColour(r, g, b, rich, hair, deep, blueLit));

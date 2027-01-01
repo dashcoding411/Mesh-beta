@@ -398,7 +398,7 @@ export function lightPeople({ m, s, hair, skin, rest, head, gold }, photo, { sce
   const from = [0.1, 0.9].map((q) => (locks.length > 200 ? lightness(Math.exp(rank(locks, q))) : 0));
   const livelier = locks.length > 200 ? clamp(34 / Math.max(from[1] - from[0], 8) - 1, -0.28, 0.3) : 0;
   return {
-    mix, faces, push, was, to: light, blonde, deep, livelier, gold: golden, rich: natural.map((v, c) => [v, v + (wanted[c] - v) * (real ? 0.75 : 1)]), ...hairIs,
+    mix, faces, push, was, to: light, blonde, deep, livelier, gold: golden, blueLit: ease(0.6, 0.9, usual[1] - about1[1]), rich: natural.map((v, c) => [v, v + (wanted[c] - v) * (real ? 0.75 : 1)]), ...hairIs,
     gloss: gloss.map((v, i) => v * (real ? 0 : (1.3 - 0.5 * deep) * (0.72 - 0.2 * deep + (0.28 + 0.2 * deep) * onFace[i]))), cast: [...onSkins, ...onHairs, ...onClothes],
     glow: glow.map((v) => v * (real ? 0 : 0.085 * (1 - 0.6 * deep))),
     around: around.map((v) => Math.exp(v)),
