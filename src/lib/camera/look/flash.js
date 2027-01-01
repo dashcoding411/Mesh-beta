@@ -18,7 +18,7 @@
 // canvas side.
 
 import { crispen } from "./detail";
-import { byteToLight, luma, personTable, print, printTable, stored, toLab, toLinear, toSrgb } from "./filmColour";
+import { byteToLight, lightness, luma, luminance, personTable, print, printTable, stored, toLab, toLinear, toSrgb } from "./filmColour";
 import { blur, clamp, each, ease, guided, near, nearAll, rank, reader, weave } from "./filters";
 import { lightPeople, peopleIn } from "./flashPeople";
 import { dots, glints } from "./flashShine";
@@ -76,6 +76,27 @@ function shadowOf(m, { w, h, lg, lin }, indoors) {
   const along = near(plain, each(n, (i) => cast[i] * wall[i] + 1e-6), w, h, S * 0.05);
   return each(n, (i) => indoors * cast[i] * plain[i] * ease(0.45, 0.7, along[i]));
 }
+// A flash is on people, not on the room, so they stand out from it: what's right behind them comes out a good deal darker than their skin does,
+// and the further from them, the less of it gets there. Gives how much light each bit of the room's left with, for a room that `table` prints.
+function fallOff(m, { w, h, rgb }, table, { day }, mix, skin) {
+  const n = w * h;
+  const S = Math.max(w, h);
+  const close = blur(m, w, h, S * 0.13);
+  const out = new Float32Array(3);
+  const beside = [];
+  for (let i = 0; i < n; i += 7) {
+    if (m[i] > 0.02 || close[i] < 0.06) continue;
+    print(table, rgb[0][i], rgb[1][i], rgb[2][i], out);
+    beside.push(lightness(luma(...out.map(toLinear))));
+  }
+  if (beside.length < 30) return null;
+  const is = rank(Float32Array.from(beside), 0.5);
+  const to = skin - 13 + 15 * day; // (by day the sun's on everything, and a flash is only some of the light)
+  const open = mix.dusk + mix.intoSun; // (a sunset's the light, not the room)
+  const drop = is > to ? (1 - open) * clamp(Math.log(luminance(to) / luminance(is)), -0.62, 0) : 0;
+  const fades = 0.36 * (1 - day) * (1 - open) * ease(14, 34, is);
+  return close.map((v) => Math.exp(drop - fades * (1 - ease(0.01, 0.3, v))));
+}
 // How far along from one colour in `r` (at `from`) to another (at `to`) a pixel is,
 // how far apart those are, and how far off the line between them it is, into `out`.
 function between(px, j, r, to, from, out) {
@@ -89,7 +110,7 @@ function between(px, j, r, to, from, out) {
 // How light the near side of somebody's outline is (`from` 0), or the wall by it (4), as a log.
 const rimLight = (rims, from, i) => logOf(toLinear(luma(rims[from][i], rims[from + 1][i], rims[from + 2][i])));
 // Where in `maps` each is (what light people get is red, green and blue, for skin, hair and clothes).
-const [SKIN, HAIRS, CAST, MORE, ABOUT, GLOSS, GOLDEN, SHADOW, WISPS, BRINK] = [2, 3, 4, 13, 16, 19, 20, 21, 22, 23];
+const [SKIN, HAIRS, CAST, MORE, ABOUT, GLOSS, GLOW, GOLDEN, AROUND, SHADOW, WISPS, BRINK, FALL, THIN] = [2, 3, 4, 13, 16, 19, 20, 21, 22, 23, 24, 25, 26, 27];
 const IN_SHADOW = 0.62; // how much of the light on a wall is the flash's
 
 // With nobody to light, the whole photo's printed one way: by flash at night the
@@ -128,28 +149,33 @@ export function develop(px, W, H, who = null, { flash = true } = {}) {
   const scene = them && lookBehind(rgb, them.m);
   const black = Math.min(rank(Float32Array.from(Y), 0.004), 0.012) * 0.85; // haze, from the lens or a phone opening its shadows
   // By day a phone's own flash hardly shows, so it's worked out then too.
-  const lit = them && lightPeople(them, photo, { scene, real: flash === "real" && scene.day < 0.5 });
+  const real = flash === "real" && scene?.day < 0.5;
+  const lit = them && lightPeople(them, photo, { scene, real });
   if (!lit) return void developRoom(px, W, H, photo, flash);
 
   const { m, s, hair, skin, rest } = them;
   const shadow = flash === true ? shadowOf(m, photo, (lit.mix.wall + lit.mix.room) * (1 - ease(0.35, 0.6, scene.day))) : null;
-  const [room, onSkin, onHair, onCloth] = [roomTable(scene, lit.was), personTable(lit.rich, null, lit.deep), [personTable(lit.rich, "black"), personTable(lit.rich, "golden")], printTable(Math.round(scene.day * 4) / 4, false)];
+  const room = roomTable(scene, lit.was);
+  const fall = real ? null : fallOff(m, photo, room, scene, lit.mix, lit.to);
+  const [onSkin, onHair, onCloth] = [personTable(lit.rich, null, lit.deep), [personTable(lit.rich, "black"), personTable(lit.rich, "golden")], printTable(Math.round(scene.day * 4) / 4, false)];
 
   // What a spot on somebody comes out as, into `out`: `v` is what each of `maps`, below, says there.
   const a = new Float32Array(3);
-  const glint = [1, 0.96 - 0.05 * lit.deep, 0.88 - 0.17 * lit.deep]; // the flash's own colour, a little warmer off brown skin
+  const glint = [1, 0.97 - 0.07 * lit.deep, 0.93 - 0.24 * lit.deep]; // the flash's own colour, a little warmer off brown skin
   const veil = 0.6 * black; // the grey over dark photos, which a flash cuts through
   const theirs = (R, G, B, v, sparkle, out) => {
     const cloth = Math.max(0, 1 - v[SKIN] - v[HAIRS]);
     const [r, g, b] = [Math.max(0, R - veil), Math.max(0, G - veil), Math.max(0, B - veil)];
     out[0] = out[1] = out[2] = 0;
     const y = luma(r, g, b);
-    const add = (share, table, which, extra = 1) => {
+    const add = (share, table, which, extra = 1, less = 0) => {
       // A flash adds light, so what's far brighter already than the rest of it, like sun round the edge of somebody's hair, hardly gets any more.
       const more = v[MORE + which];
       const k = more > 1 ? 1 + (more - 1) * (1.328 / (1 + (y / (1.25 * v[ABOUT + which])) ** 5)) ** 0.2 : more;
       const at = CAST + 3 * which;
-      const k1 = k * extra;
+      // (Nor does black lace on a white top, which is black because it gives hardly any light back.)
+      const dark = which === 2 ? 0.75 * (1 - ease(-2.4, -0.8, Math.log(Math.max(y, 1e-5) / v[ABOUT + 2]))) : 0;
+      const k1 = (k > 1 ? k ** (1 - Math.max(less, dark)) : k) * extra;
       let [r1, g1, b1] = [r * k1 * v[at], g * k1 * v[at + 1], b * k1 * v[at + 2]];
       // Once a blue or purple light's gone, so is what was mirroring it: skin isn't blue even where it shines, and something nearly
       // white is white. Nor can white have been yellow or green: it's only as yellow as it's red. (Not something plainly orange,
@@ -168,28 +194,37 @@ export function develop(px, W, H, who = null, { flash = true } = {}) {
         }
         g1 = Math.max(0, (y1 - 0.2126 * r1 - 0.0722 * b1) / 0.7152);
       }
+      // (A red petal that's as red as it goes only turns pink if it's lit any more.)
+      const top = Math.max(r1, g1, b1);
+      if (which === 2 && top > 0.8) { const k3 = 1 - (1 - (0.8 + 0.15 * (1 - Math.exp((0.8 - top) / 0.15))) / top) * ease(0.5, 0.85, 1 - Math.min(r1, g1, b1) / top); r1 *= k3; g1 *= k3; b1 *= k3; }
       print(table, stored(r1), stored(g1), stored(b1), a);
       for (let q = 0; q < 3; q++) out[q] += share * a[q];
     };
     if (v[SKIN] > 0.004) {
       // What skin mirrors of the flash is as white as the flash is, and golden round the edges of that.
-      const shine = v[GLOSS] > 0.01 ? clamp(v[GLOSS] * (0.8 + 0.55 * sparkle), 0, 1) : 0;
-      add(v[SKIN], onSkin, 0, 1 + 0.6 * shine);
-      if (shine > 0.004) for (let q = 0; q < 3; q++) { const l = lightOf(out[q] / v[SKIN]); out[q] = v[SKIN] * toSrgb(l + Math.max(0, 1 - l) * shine * (0.2 + 0.75 * shine) * glint[q] ** (1 + 2.5 * (1 - shine) ** 2)); }
+      const shine = v[GLOSS] > 0.01 ? clamp(v[GLOSS] * (1 + 0.3 * sparkle), 0, 1) : 0;
+      // A beard, brows and lashes are hair: black ones give next to none of a flash back, and aren't the colour of skin.
+      // (Shade on skin is as golden as skin is, or more.)
+      const shade = lit.gold > 0.4 ? ease(0.7, 1.15, Math.log(Math.max(r, 1e-4) / Math.max(b, 1e-4)) / lit.gold) : 0;
+      const beard = 0.75 * (1 - ease(-2.3, -0.75, Math.log(Math.max(y, 1e-5) / v[AROUND]))) * (1 - lit.blonde) * (1 - shade);
+      if (beard < 0.99) add(v[SKIN] * (1 - beard), onSkin, 0, 1 + 0.5 * shine);
+      if (beard > 0.01) add(v[SKIN] * beard, onHair[0], 0, 1, 0.4);
+      const white = shine * (0.2 + 0.75 * shine) + v[GLOW];
+      if (white > 0.003) for (let q = 0; q < 3; q++) { const l = lightOf(out[q] / v[SKIN]); out[q] = v[SKIN] * toSrgb(l + Math.max(0, 1 - l) * white * glint[q] ** (1 + 1.5 * lit.deep * (1 - shine) ** 2)); }
     }
-    if (v[HAIRS] > 0.004) { const fair = clamp(v[GOLDEN] / v[HAIRS]); if (fair < 0.98) add(v[HAIRS] * (1 - fair), onHair[0], 1); if (fair > 0.02) add(v[HAIRS] * fair, onHair[1], 1, clamp(Math.max(y, 1e-5) / v[ABOUT + 1], 0.2, 5) ** -0.15); }
+    if (v[HAIRS] > 0.004) { const fair = clamp(v[GOLDEN] / v[HAIRS]); const more = clamp(Math.max(y, 1e-5) / v[ABOUT + 1], 0.15, 4) ** lit.livelier; if (fair < 0.98) add(v[HAIRS] * (1 - fair), onHair[0], 1, more); if (fair > 0.02) add(v[HAIRS] * fair, onHair[1], 1, more); }
     if (cloth > 0.004) add(cloth, onCloth, 2);
   };
 
   const all = each(n, (i) => skin[i] + hair[i] + rest[i] + 1e-3);
-  const maps = [null, null, each(n, (i) => clamp(skin[i] / all[i])), each(n, (i) => clamp(hair[i] / all[i])), ...lit.cast, ...lit.more, ...lit.about, lit.gloss, lit.golden];
+  const maps = [null, null, each(n, (i) => clamp(skin[i] / all[i])), each(n, (i) => clamp(hair[i] / all[i])), ...lit.cast, ...lit.more, ...lit.about, lit.gloss, lit.glow, lit.golden, lit.around];
 
   // Who's what for every pixel, as a line on the photo's own grey, so it follows every edge.
   const grey = each(n, (i) => luma(rgb[0][i], rgb[1][i], rgb[2][i]));
   const [edge] = guided(grey, [m], w, h, Math.max(1, Math.round(S * 0.003)), 3e-4);
   // But not so closely that light on dark strands and none on bright ones evens
   // them out: hair against grass would turn to a smudge.
-  const [v, person, wall] = [new Float32Array(maps.length + 3), new Float32Array(3), new Float32Array(3)];
+  const [v, person, wall] = [new Float32Array(maps.length + 5), new Float32Array(3), new Float32Array(3)];
   for (let i = 0; i < n; i++) {
     if (m[i] < 0.01 || m[i] > 0.995) continue;
     for (let q = 2; q < maps.length; q++) v[q] = maps[q][i];
@@ -236,9 +271,14 @@ export function develop(px, W, H, who = null, { flash = true } = {}) {
   // Right on the outline, and a plain wall behind it: there a pixel's own colour says best how much of it is them.
   const brink = blur(m, w, h, Math.max(0.9, S * 0.0014)).map((v) => 4 * v * (1 - v));
   const rough = near(each(n, (i) => Math.abs(lg[i] - rimLight(rims, 4, i))), outside.map((v) => v + 1e-4), w, h, S * 0.01);
-  maps.push(shadow || new Float32Array(n), wisps, each(n, (i) => ease(0.1, 0.5, brink[i]) * (1 - ease(0.12, 0.35, rough[i]))));
+  // Fair hair thins out at its edge, so a flash catches less and less of it there: it fades into the room, where a hard bright edge would look cut out.
+  const thins = blur(m, w, h, S * 0.008);
+  maps.push(shadow || new Float32Array(n), wisps, each(n, (i) => ease(0.1, 0.5, brink[i]) * (1 - ease(0.12, 0.35, rough[i]))), fall || new Float32Array(n).fill(1),
+    each(n, (i) => { const share = clamp(hair[i] / all[i]) * Math.max(lit.fair[i] / Math.max(clamp(hair[i] / all[i]), 1e-3), 0); return 1 - share * (1 - ease(0.42, 0.93, thins[i])); }));
 
-  const { soft: softness } = crispen(px, W, H, reader(weave([m, s, each(n, (i) => rest[i] * m[i])], w, h), W, H), lit.push);
+  // (Noise comes up with the light, so each bit's cleaned for how much more it gets.)
+  const brighter = each(n, (i) => Math.max(lit.push, skin[i] > 0.5 ? 0 : (rest[i] / all[i]) * Math.log(lit.more[2][i])));
+  const { soft: softness } = crispen(px, W, H, reader(weave([m, s, each(n, (i) => rest[i] * m[i]), brighter], w, h), W, H));
   const back = reader(weave(maps, w, h), W, H);
   const rim = reader(weave([...rims, ...strand, ...beyond], w, h), W, H);
   const [gap, r, them1, wall1] = [new Float32Array(3), new Float32Array(14), new Float32Array(3), new Float32Array(3)];
@@ -300,9 +340,14 @@ export function develop(px, W, H, who = null, { flash = true } = {}) {
         }
         [R, G, B] = [lightOf(them1[0]), lightOf(them1[1]), lightOf(them1[2])];
       }
+      if (v[THIN] < 0.998) { if (mine > 0.998) for (let q = 0; q < 3; q++) wall1[q] = px[j + q] / 255; mine *= v[THIN]; }
       if (mine < 0.998) {
-        const dim = v[SHADOW] > 0.004 ? 1 - IN_SHADOW * v[SHADOW] : 1;
-        if (dim < 1) for (let q = 0; q < 3; q++) wall1[q] = stored(lightOf(wall1[q]) * dim);
+        let dim = (v[SHADOW] > 0.004 ? 1 - IN_SHADOW * v[SHADOW] : 1) * v[FALL];
+        if (dim < 0.995) {
+          const lights = [0, 1, 2].map((q) => lightOf(wall1[q]));
+          dim += (1 - dim) * 0.65 * ease(0.45, 0.95, Math.max(...lights)); // lamps and signs stay bright
+          for (let q = 0; q < 3; q++) wall1[q] = stored(lights[q] * dim);
+        }
         print(room, wall1[0], wall1[1], wall1[2], out);
       }
       if (mine > 0.002) {

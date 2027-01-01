@@ -2,10 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 import { crispen } from "@/lib/camera/look/detail";
 import { lightness, luma, luminance, personColour, print, printColour, printTable, toLab, toLinear, toSrgb } from "@/lib/camera/look/filmColour";
 import { develop } from "@/lib/camera/look/flash";
+import { litFrom } from "@/lib/camera/look/flashCloth";
 import { lightFor, lightPeople, peopleIn } from "@/lib/camera/look/flashPeople";
 import { findFaces } from "@/lib/camera/look/faces";
 import { glints, noseOf, shineOn, turnOf } from "@/lib/camera/look/flashShine";
 import { fieldSize, trace } from "@/lib/camera/look/outline";
+import { fitOutline } from "@/lib/camera/look/outlineFit";
 import { SIZE } from "@/lib/camera/look/people";
 import { RECIPES, STEPS } from "@/lib/camera/look/recipes";
 import { lookBehind, mixFor, pinkIn, roomTable } from "@/lib/camera/look/scene";
@@ -199,6 +201,13 @@ describe("the Rolls flash", () => {
     expect(is).toBeLessThan(was);
   });
 
+  it("keeps whatever's right behind them darker than they are, and the rest of the room darker still", () => {
+    const after = lit({ ...dim, room: [176, 170, 164] });
+    const [skin, near, far] = [light(after, 90, 100), light(after, 46, 100), light(after, 8, 20)];
+    expect(near).toBeLessThan(skin - 4);
+    expect(far).toBeLessThan(near - 3);
+  });
+
   it("darkens a bright room more than a dim one, and never to solid black", () => {
     const there = (px) => luma(...[0, 1, 2].map((k) => toLinear(px[(60 * W + 20) * 4 + k] / 255)));
     const drop = (room) => Math.log(there(paint({ ...dim, room })) / there(lit({ ...dim, room })));
@@ -232,9 +241,9 @@ describe("the Rolls flash", () => {
 
   it("is clean: no grain", () => {
     const after = lit(dim);
-    const wall = [];
-    for (let x = 12; x < 40; x++) for (let y = 30; y < 58; y++) { const i = (y * W + x) * 4; wall.push(luma(after[i], after[i + 1], after[i + 2])); }
-    expect(spread(wall)).toBeLessThan(1.2);
+    const wall = []; // (each pixel next to the one beside it, as the light on it falls away)
+    for (let x = 12; x < 40; x++) for (let y = 30; y < 58; y++) { const i = (y * W + x) * 4; wall.push(luma(after[i], after[i + 1], after[i + 2]) - luma(after[i + 4], after[i + 5], after[i + 6])); }
+    expect(spread(wall)).toBeLessThan(0.8);
   });
 
   it("copes with nobody there, and with the flash off", () => {
@@ -452,9 +461,9 @@ describe("the flash's shine", () => {
 
   it("lands on the forehead, nose and cheekbones, not the eyes, mouth or jaw", () => {
     const g = shine(draw());
-    for (const [u, v] of [[0, -0.54], [0.49, 0.59], [-0.49, 0.59]]) expect(at(g, u, v)).toBeGreaterThan(0.25);
-    expect(at(g, 0, 0.52)).toBeGreaterThan(0.1);
-    for (const [u, v] of [[0.5, 0], [-0.5, 0], [0, 1.1], [0.85, 0.95], [-0.85, 0.95]]) expect(at(g, u, v)).toBeLessThan(0.1);
+    for (const [u, v] of [[0, -0.54], [0.49, 0.59], [-0.49, 0.59]]) expect(at(g, u, v)).toBeGreaterThan(0.13);
+    expect(at(g, 0, 0.52)).toBeGreaterThan(0.05);
+    for (const [u, v] of [[0.5, 0], [-0.5, 0], [0, 1.1], [0.85, 0.95], [-0.85, 0.95]]) expect(at(g, u, v)).toBeLessThan(0.05);
   });
 
   it("knows which way a head's turned, and shines on the cheek nearer us", () => {
@@ -525,11 +534,11 @@ describe("cleaning a photo and making it crisp", () => {
   });
 
   it("cleans people harder the more they're to be lit up, as that brings up noise too", () => {
-    const everyone = { row() {}, at(x, out) { out[0] = 1; out[1] = 0; } };
+    const everyone = (more) => ({ row() {}, at(x, out) { out.set([1, 0, 0, more]); } });
     const [little, lots] = [draw(1, 40), draw(1, 40)];
     seed = 7;
-    crispen(little, w, h, everyone, 0);
-    crispen(lots, w, h, everyone, 2.5);
+    crispen(little, w, h, everyone(0));
+    crispen(lots, w, h, everyone(2.5));
     expect(patch(lots)).toBeLessThan(patch(little));
   });
 
@@ -545,7 +554,41 @@ describe("cleaning a photo and making it crisp", () => {
   });
 });
 
+describe("light on clothes", () => {
+  // Cloth all over: `at(x, y)` is how bright a spot is, as light.
+  const [w, h] = [200, 160];
+  const from = (at) => {
+    const Y = Float32Array.from({ length: w * h }, (_, i) => at(i % w, (i / w) | 0));
+    return litFrom(new Float32Array(w * h).fill(1), { lin: [Y, Y, Y], Y, lg: Y.map(Math.log), w, h }).short;
+  };
+  it("finds how far into the shade a jumper goes", () => {
+    const short = from((x) => 0.3 * Math.exp(-3 * Math.min(1, Math.max(0, (x - 40) / 50))));
+    expect(short[80 * w + 10]).toBeGreaterThan(-0.3);
+    expect(short[80 * w + 100]).toBeLessThan(-1.5);
+  });
+  it("knows a black jacket from a white shirt in the shade, whichever way round the edge it looks", () => {
+    const short = from((x, y) => (Math.hypot(x - 100, y - 80) < 40 ? 0.9 : 0.02));
+    for (const [x, y] of [[10, 80], [185, 20], [100, 150]]) expect(short[y * w + x]).toBeGreaterThan(-0.5);
+  });
+});
+
 describe("the outline of people", () => {
+  it("takes in the lit edge of an arm it was cut short by, but not a tan wall by somebody's hair", () => {
+    const [w, h] = [200, 160];
+    const n = w * h;
+    const make = (kind) => {
+      const at = (f) => Float32Array.from({ length: n }, (_, i) => f(i % w, (i / w) | 0));
+      const arm = (x, y) => y > 60 && y < 110;
+      const found = at((x, y) => (y > 63 && y < 110 ? 1 : 0)); // the real edge is 3 pixels further up
+      const colour = [[0.36, 0.5], [0.2, 0.52], [0.12, 0.55]].map(([on, off]) => at((x, y) => (arm(x, y) ? on : off)));
+      const none = () => new Float32Array(n);
+      const maps = { m: found, hair: kind === "hair" ? found.slice() : none(), skin: kind === "skin" ? found.slice() : none(), rest: none(), head: none() };
+      fitOutline(maps, { lin: colour, w, h });
+      return maps.m[62 * w + 100];
+    };
+    expect(make("skin")).toBeGreaterThan(0.7);
+    expect(make("hair")).toBeLessThan(0.1);
+  });
   it("follows what the looks saw, at the photo's own edges", () => {
     const px = paint(dim);
     const { w, h } = fieldSize(W, H);
@@ -642,14 +685,16 @@ describe("the print", () => {
     expect(Math.abs(skin(luminance(57), 0, 0).red)).toBeLessThan(0.02); // and a tooth white
   });
 
-  it("makes fair hair golden and never pink, and keeps black hair's own colour", () => {
+  it("makes fair hair golden and never pink, black hair the darkest brown, and leaves ginger ginger", () => {
     const hair = (kind, ...c) => parts(personColour(...made(...c), RICH, kind));
     const blonde = hair("golden", luminance(55), 0.35, -0.55);
     expect(blonde.yellow).toBeLessThan(-0.75);
     expect(blonde.red).toBeGreaterThan(0.35);
     expect(blonde.red).toBeLessThan(-blonde.yellow / 1.4);
     const black = hair("black", luminance(14), 0.04, -0.05);
-    expect(Math.abs(black.red) + Math.abs(black.yellow)).toBeLessThan(0.3);
+    expect(black.red).toBeGreaterThan(0.1);
+    expect(chroma(asLab(personColour(...made(luminance(14), 0.04, -0.05), RICH, "black")))).toBeLessThan(8);
+    expect(hair("golden", luminance(45), 0.95, -1.6).red).toBeGreaterThan(0.8);
     expect(Math.abs(hair("black", luminance(50), 0.01, -0.01).yellow)).toBeLessThan(0.05); // or grey
   });
 

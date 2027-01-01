@@ -105,12 +105,11 @@ function colours(px, Y, W, H, r, eps) {
 /**
  * Cleans and sharpens RGBA pixels in place. `who`, if there's anyone in it, is a
  * reader (filters.js) of three maps: how much of a pixel is a person, how much
- * is plain skin, and how much is cloth (whose weave is sharp enough already). What's behind them is cleaned but hardly sharpened, so
- * they stand out from it. `push` is how much people are to be lit up, in logs:
- * that brings up their noise as well, so they're cleaned harder for it. Leaves
- * the light of each pixel, cleaned but not sharpened, in its alpha.
+ * is plain skin, how much is cloth (whose weave is sharp enough already), and how much each bit of them is to be
+ * lit up, in logs: that brings up its noise as well, so it's cleaned harder for it. What's behind them is cleaned but hardly sharpened, so
+ * they stand out from it. Leaves the light of each pixel, cleaned but not sharpened, in its alpha. Gives how `soft` the photo is.
  */
-export function crispen(px, W, H, who = null, push = 0) {
+export function crispen(px, W, H, who = null) {
   const Y = new Float32Array(W * H);
   for (let i = 0, j = 0; i < Y.length; i++, j += 4) Y[i] = 0.299 * px[j] + 0.587 * px[j + 1] + 0.114 * px[j + 2];
   const { noise, soft } = measure(Y, W, H);
@@ -126,9 +125,8 @@ export function crispen(px, W, H, who = null, push = 0) {
   const rows = Math.min(H, STRIP) + 2 * MARGIN;
   const size = W * rows;
   const [a, b, mid, calm, sharp] = Array.from({ length: 5 }, () => new Float32Array(size));
-  const [people, plain, cloth] = [new Float32Array(size).fill(0.35), new Float32Array(size), new Float32Array(size)];
-  const about = new Float32Array(3);
-  const harder = (1 + 0.9 * clamp(push - 0.6, 0, 1.8)) ** 2 - 1;
+  const [people, plain, cloth, harder] = [new Float32Array(size).fill(0.35), new Float32Array(size), new Float32Array(size), new Float32Array(size)];
+  const about = new Float32Array(4);
   const [under, more] = [new Float32Array(256), new Float32Array(256)];
   const limit = noise.map((tones) => tones.map((v) => clamp(v, 0.2, 5)));
   for (let from = 0; from < H; from += STRIP) {
@@ -136,7 +134,7 @@ export function crispen(px, W, H, who = null, push = 0) {
     const h = y1 - y0;
     const n = W * h;
     const part = (f) => f.subarray(0, n);
-    if (who) for (let y = y0, i = 0; y < y1; y++) { who.row(y); for (let x = 0; x < W; x++, i++) { who.at(x, about); people[i] = about[0]; plain[i] = about[1]; cloth[i] = about[2]; } }
+    if (who) for (let y = y0, i = 0; y < y1; y++) { who.row(y); for (let x = 0; x < W; x++, i++) { who.at(x, about); people[i] = about[0]; plain[i] = about[1]; cloth[i] = about[2]; harder[i] = ((1 + 0.9 * clamp(about[3] - 0.6, 0, 1.8)) ** 2 - 1) * people[i]; } }
     let now = Y.slice(y0 * W, y1 * W);
     const [c, s] = [part(calm).fill(0), part(sharp).fill(0)];
     let spare = part(a);
@@ -156,14 +154,16 @@ export function crispen(px, W, H, who = null, push = 0) {
         under[v] = (strict * sigma) ** 2;
         more[v] = (strict * sigma * (1 + 0.25 * ease(0.4, 1, sigma))) ** 2 - under[v];
       }
-      const [strong, less, woven] = [boost[k] - 1, Math.min(boost[k], k ? 1 : 1.35) - boost[k], -(boost[k] - 1) * (k ? 0.35 : 0.6)];
+      // (Strands are as sharp as they'll look natural: any more and hair looks like wire.)
+      const [strong, less, woven, wiry] = [boost[k] - 1, Math.min(boost[k], k ? 1 : 1.35) - boost[k], -(boost[k] - 1) * (k ? 0.35 : 0.6), -(boost[k] - 1) * (k > 1 ? 0 : 0.6)];
       for (let i = 0; i < n; i++) {
         const v = next[i] < 0 ? 0 : next[i] > 255 ? 255 : next[i] | 0;
         const p = plain[i];
-        const keep = Math.max(least, 1 - ((under[v] + more[v] * p) * (1 + harder * people[i])) / (power[i] + 1e-3));
+        const keep = Math.max(least / (1 + 0.35 * harder[i]), 1 - ((under[v] + more[v] * p) * (1 + harder[i])) / (power[i] + 1e-3));
         const kept = (now[i] - next[i]) * keep;
         c[i] += kept;
-        s[i] += kept * (1 + (strong + less * p + woven * cloth[i]) * people[i]);
+        const hair = people[i] - p - cloth[i];
+        s[i] += kept * (1 + (strong + less * p + woven * cloth[i] + (hair > 0 ? wiry * hair : 0)) * people[i]);
       }
       spare = now;
       now = next;

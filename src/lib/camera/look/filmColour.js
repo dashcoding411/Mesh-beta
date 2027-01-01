@@ -123,6 +123,10 @@ export function printColour(r, g, b, day = 0, people = true) {
   C *= 1 + (0.08 + 0.1 * day) * red;
   T -= 0.02 * red;
   h += 4 * day * red;
+  // (A pink petal or a red bucket is a cleaner, warmer red in the look, not a hotter pink.)
+  const pinks = people ? 0 : nearHue(h, 4, 20) * ease(0.09, 0.16, C);
+  C *= 1 - 0.12 * pinks;
+  h += 7 * pinks;
   const green = nearHue(h, 138, 32) * ease(0.03, 0.08, C);
   T -= 0.05 * green * ease(0.1, 0.4, T) * (1 - day);
   h -= 4 * green * (1 - day);
@@ -225,10 +229,18 @@ const towards = (v, is, to) => {
 // How rich skin's and hair's colours are by how light they come out, as the look has them: deep and golden in the shade, pinker
 // where they're bright, and next to white where the flash shines off them. (Red, then yellow. Usual skin's at 57.)
 const BY_LIGHT = {
-  skin: [[[0, 0.9], [15, 0.98], [25, 1.01], [34, 1.05], [42, 1.08], [50, 1.05], [57, 1], [63, 0.95], [69, 0.87], [75, 0.77], [81, 0.64], [87, 0.47], [93, 0.28], [100, 0.06]],
-    [[0, 0.9], [15, 0.94], [25, 0.99], [34, 1.1], [42, 1.14], [50, 1.08], [57, 1], [63, 0.91], [69, 0.8], [75, 0.67], [81, 0.53], [87, 0.38], [93, 0.24], [100, 0.06]]].map(curve),
+  skin: [[[0, 0.95], [15, 0.98], [25, 0.99], [34, 0.99], [42, 1], [50, 1.01], [57, 1], [63, 0.98], [69, 0.925], [75, 0.83], [81, 0.7], [87, 0.53], [93, 0.32], [100, 0.065]],
+    [[0, 0.9], [15, 0.94], [25, 0.99], [34, 1.08], [42, 1.1], [50, 1.06], [57, 1], [63, 0.92], [69, 0.82], [75, 0.69], [81, 0.55], [87, 0.4], [93, 0.25], [100, 0.06]]].map(curve),
   hair: [[[0, 0.8], [15, 1], [25, 1.1], [34, 1.17], [42, 1.13], [50, 1.06], [57, 1], [63, 0.9], [69, 0.81], [75, 0.68], [81, 0.52], [87, 0.34], [93, 0.22], [100, 0.05]],
     [[0, 0.4], [8, 0.55], [15, 0.75], [25, 1.04], [34, 1.15], [42, 1.11], [50, 1.08], [57, 1], [63, 0.85], [69, 0.76], [75, 0.63], [81, 0.48], [87, 0.32], [93, 0.24], [100, 0.1]]].map(curve),
+};
+// What colour hair is in the look by how light it comes out (a*, then b*): however somebody's hair started, all of it lies close to one of these
+// two lines. Blonde and brown goes from a warm brown in the shade, never grey, through gold to cream. Black goes to the darkest brown.
+const HAIR = {
+  golden: [[[0, 1], [7, 4], [11, 6.9], [15, 8.1], [20, 10.6], [25, 12.7], [30, 14.2], [35, 15], [45, 15], [55, 14], [65, 12.3], [75, 8.8], [81, 5], [88, 2.8], [100, 0]],
+    [[0, 1.5], [7, 5], [11, 9.2], [15, 11], [20, 15], [25, 18], [30, 21], [35, 23.5], [45, 26.5], [55, 29], [65, 27.5], [75, 24], [81, 19], [88, 13], [100, 3]]].map(curve),
+  black: [[[0, 0.6], [3, 1.6], [7, 3], [11, 4], [20, 5], [30, 5.6], [45, 5], [60, 4], [80, 2], [100, 0]],
+    [[0, 0.6], [3, 1.6], [7, 3], [11, 4.6], [20, 6.6], [30, 8], [45, 8.5], [60, 8], [80, 5], [100, 2]]].map(curve),
 };
 /**
  * What the colours of somebody's skin and hair become, once the light's right: red, green and blue as stored.
@@ -241,6 +253,9 @@ export function personColour(r, g, b, [red, yellow], hair = null, deep = 0) {
   const p = Math.log(Math.max(lin[0] / y, 0.02));
   const q = Math.log(Math.max(lin[2] / y, 0.004));
   let [p1, q1] = [towards(p, ...red), towards(q, ...yellow)];
+  // Lips are as red as skin or redder, but not as yellow, and stay pink beside golden skin.
+  const lips = hair ? 0 : ease(0.18, 0.5, p / red[0] - q / yellow[0]) * ease(0.3, 0.55, p);
+  q1 += 0.75 * lips * (q * (0.6 + 0.4 * (yellow[1] / yellow[0])) - q1);
   if (hair) {
     // Hair goes as much more golden as skin does, but black hair only a little, and grey not at all.
     const grey = 1 - ease(0.08, 0.3, Math.hypot(p, 0.6 * q));
@@ -255,11 +270,23 @@ export function personColour(r, g, b, [red, yellow], hair = null, deep = 0) {
   [p1, q1] = [p1 * redder, q1 * yellower];
   let [R, B] = [to * Math.exp(p1), to * Math.exp(q1)];
   let G = (to - 0.2126 * R - 0.0722 * B) / 0.7152;
+  if (hair) {
+    // Most of the way to the colour hair of that kind is in the look, unless it's some other colour altogether: pink hair stays pink.
+    const [L, a, b1] = toLab(Math.max(R, 0), Math.max(G, 0), Math.max(B, 0));
+    let [a1, b2] = HAIR[hair].map((f) => f(clamp(L, 0, 100)));
+    // (Ginger's redder than that, and honey blonde with the sun on it more golden. Those stay as rich as they were: only dull hair's brought up to it.)
+    const [R0, B0] = [to * Math.exp(p), to * Math.exp(q)];
+    const [, a0, b0] = toLab(R0, Math.max(0, (to - 0.2126 * R0 - 0.0722 * B0) / 0.7152), B0);
+    if (hair === "golden") [a1, b2] = [a1 + 0.85 * Math.max(0, a0 - a1), b2 + 0.75 * Math.max(0, b0 - b2)];
+    // (Where black hair's light, that's a glint, or the wall showing through it.)
+    const k = (hair === "golden" ? 0.88 : 0.7 - 0.6 * ease(18, 45, L)) * (1 - ease(20, 42, Math.hypot(a - a1, b1 - b2))) * (1 - ease(9, 16, -b0)); // (nor is a dark blue lens pushed up into it brown)
+    [R, G, B] = fromLab(L, a + (a1 - a) * k, b1 + (b2 - b1) * k);
+  }
   // Too bright for a screen, or too colourful: it loses colour, not its light.
   const most = Math.max(R, G, B);
   let k = 1;
   if (most > 1) k = Math.min(k, (1 - to) / Math.max(most - to, 1e-5));
-  if (G < 0) k = Math.min(k, to / (to - G));
+  for (const v of [R, G, B]) if (v < 0) k = Math.min(k, to / (to - v));
   if (k < 1) [R, G, B] = [R, G, B].map((v) => to + (v - to) * clamp(k));
   return [R, G, B].map((v) => toSrgb(clamp(v)));
 }

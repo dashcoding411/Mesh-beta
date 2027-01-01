@@ -152,15 +152,16 @@ export function inflate(skin, w, h) {
 
 /**
  * What the flash does to skin's shape, for each pixel: `gloss`, how much of it
- * shines back, 0 to about 1, `facing`, how squarely it faces the flash (a
- * cosine), and `cheeks`, how much of a cheek or a nose it is. `faces`
+ * shines back, 0 to about 1, `glow`, the same for the broad pale light over the
+ * front of a face, `facing`, how squarely it faces the flash (a cosine), and
+ * `cheeks`, how much of a cheek or a nose it is. `faces`
  * are faces.js's, `s` bare skin, `lg` the log of the photo's brightness,
  * `around` that of plain skin about there, and `wide` about an eye socket.
  */
 export function shineOn({ s, head: heads, hair: hairs, m, faces }, { w, h, lg }, around, wide) {
   const n = w * h;
   const S = Math.max(w, h);
-  const [core, glow, cover, cheeks] = [0, 1, 2, 3].map(() => new Float32Array(n));
+  const [hot, core, glow, cover, cheeks] = [0, 1, 2, 3, 4].map(() => new Float32Array(n));
   const hd = each(n, (i) => clamp(heads[i]) * m[i]);
   const skins = each(n, (i) => s[i] + 0.002);
   // Bare, even skin: not brows, a beard, the shade of a curl, or the frame of somebody's glasses.
@@ -218,8 +219,10 @@ export function shineOn({ s, head: heads, hair: hairs, m, faces }, { w, h, lg },
       if (share <= cover[i]) continue;
       cover[i] = share;
       const [p, q] = [u + 0.06 * dots(x / lump + 3, y / lump), v + 0.06 * dots(x / lump + 40, y / lump + 9)]; // its edges wander
-      core[i] = faceShine(p, q, shines);
-      glow[i] = faceShine(p, q, shines, 2.4);
+      // A small hot spot, a shine round it, and a broad pale glow round that, over most of the front of a face.
+      hot[i] = faceShine(p, q, shines, 0.62);
+      core[i] = faceShine(p, q, shines, 1.3);
+      glow[i] = 0.55 * faceShine(p, q, shines, 2.7) + 0.45 * Math.exp(-(((u - 0.35 * turn) / 1.05) ** 4) - ((v - 0.42) / 1.25) ** 4);
       cheeks[i] = Math.exp(-(((Math.abs(u - 0.24 * turn) - 0.56) / 0.34) ** 2) - ((v - 0.68) / 0.27) ** 2) + 0.5 * Math.exp(-(((u - nose.u) / 0.2) ** 2) - ((v - nose.v + 0.05) / 0.2) ** 2);
     }
   }
@@ -242,13 +245,14 @@ export function shineOn({ s, head: heads, hair: hairs, m, faces }, { w, h, lg },
     if (s[i] < 0.05) return 0;
     const stands = close[i] - broad[i];
     const neck = ease(0.06, 0.3, byHead[i]) * (1 - ease(0.2, 0.6, heads[i])); // in the shade of a chin
-    const face = 0.52 * core[i] * clamp(0.85 + 1.5 * stands, 0.45, 1.15) + 0.17 * glow[i];
     const [x, y] = [i % w, (i / w) | 0];
-    const uneven = clamp(0.8 + 0.7 * dots(x / lumps + 7, y / lumps + 3), 0.15, 1.4);
-    const body = 0.95 * (1 - 0.4 * clamp(heads[i])) * (1 - 0.7 * neck) * mirrored(facing[i]) * ease(S * 0.006, S * 0.016, thick[i]) * (0.25 + 0.75 * ease(-0.08, 0.12, stands)) * uneven;
+    const patchy = 1 + 0.26 * dots(x / lumps + 5, y / lumps + 8) + 0.24 * dots(x / (0.4 * lumps) + 21, y / (0.4 * lumps) + 2); // (skin's never quite smooth)
+    const face = (0.2 * hot[i] + 0.27 * core[i]) * clamp(0.75 + 2.6 * stands, 0.25, 1.2) * patchy; // (most where the photo's brightest already, so it sits on the shape that's there)
+    const uneven = clamp(0.85 + 0.45 * dots(x / (1.6 * lumps) + 7, y / (1.6 * lumps) + 3), 0.3, 1.3);
+    const body = 0.66 * (1 - 0.4 * clamp(heads[i])) * (1 - 0.7 * neck) * mirrored(facing[i]) * ease(S * 0.006, S * 0.016, thick[i]) * (0.3 + 0.7 * ease(-0.08, 0.12, stands)) * uneven;
     return bare[i] * (face * cover[i] + body * (1 - cover[i]));
   });
-  return { gloss, facing: turned, cheeks: each(n, (i) => cheeks[i] * cover[i]) };
+  return { gloss, glow: each(n, (i) => bare[i] * glow[i] * cover[i]), facing: turned, cheeks: each(n, (i) => cheeks[i] * cover[i]) };
 }
 
 /**
